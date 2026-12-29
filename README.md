@@ -16,7 +16,7 @@ It is not only an engine that answers. Every piece of the model has an address a
 > Qwen4 engine by Peasant Smith / Project Maya - https://github.com/mw00/project-maya
 > (for the parts in `direct_query/src/maya` and what `direct_query/ORIGEM-MAYA.md` lists)
 
-[At a glance](#at-a-glance) · [Circuits](#circuits-memory-in-the-weights) · [What it is for](#what-it-is-for) · [Beside gufo and llama.cpp](#beside-gufo-and-llamacpp) · [How to use](#how-to-use) · [What it does](#what-it-does) · [Numbers](#numbers) · [How it works](#how-it-works) · [The chat commands](#the-chat-commands) · [The tools](#the-tools) · [Where it stands](#where-it-stands) · [What was tried and did not pass](#what-was-tried-and-did-not-pass) · [Folders](#folders)
+[At a glance](#at-a-glance) · [Circuits](#circuits-memory-in-the-weights) · [What it is for](#what-it-is-for) · [Beside gufo and llama.cpp](#beside-gufo-and-llamacpp) · [Against llama.cpp](#against-llamacpp) · [How to use](#how-to-use) · [What it does](#what-it-does) · [Numbers](#numbers) · [How it works](#how-it-works) · [The chat commands](#the-chat-commands) · [The tools](#the-tools) · [Where it stands](#where-it-stands) · [What was tried and did not pass](#what-was-tried-and-did-not-pass) · [Folders](#folders)
 
 ## At a glance
 
@@ -29,7 +29,7 @@ It is not only an engine that answers. Every piece of the model has an address a
 | Demiurge, processor and SSD, 16 threads | 130 (3,017 tokens), 76 (1,018 tokens) | about 24; 28 to 29 with the model's own next-token guesser (MTP) |
 | gufo, graphics card | about 1,630 | 52 to 66 |
 
-Decode is with the weights already in memory. On an Intel notebook with 16 GB of memory, running inside WSL, which gives it 7.6 GB: 7.5 in the chat. If the model fits on your graphics card, gufo is faster; Demiurge is for when it does not fit, and for looking inside.
+Decode is with the weights already in memory. On an Intel notebook with 16 GB of memory, running inside WSL, which gives it 7.6 GB: 7.5 in the chat; with 10 GB for WSL, 8.2 to 8.4, and the same tasks finish 1.7 to 2.0 times sooner than in llama.cpp on that notebook ([the comparison](#against-llamacpp)). If the model fits on your graphics card, gufo is faster; Demiurge is for when it does not fit, and for looking inside.
 
 **Fidelity.** "The reference" in this page is the CPU reference code of gufo 0.42, reading the same GGUF.
 
@@ -110,6 +110,36 @@ Demiurge has three roles: **debug** the engine and the model it is attached to, 
 | **Debug, with a tape** | `synthetic_debugger/` (`dq_debug`): records the state of every word in every layer, goes back to any word, changes a memory, a head, an expert or a state there, writes on, stops when the chosen word changes, and shows where the two paths part. | Passed on the small models (0 bits different, 18 of 18 planted errors seen). Not run on the Qwen4 yet. |
 | **Speed up gufo** | `gufo/patch_engine.py`: the guess-and-check rule of Demiurge inside gufo 0.42, on the graphics card, turned on by `GUFO_DEMIURGE=1`. | Real Qwen4, 24 questions: the same answer in 24 of 24, +3.8% words per second (2.1% to 5.4%). |
 | **Attached to the running process** | The attach to a gufo or llama.cpp server that is already running, reading and editing its weights in memory, is done today by [live-weights](https://github.com/Aero-by-AI/live-weights). With llama.cpp the cycle original -> edit -> restore closed on the processor with a small model. | Demiurge does not attach by itself yet: that link is the next step. |
+
+## Against llama.cpp
+
+<p align="center"><img src="docs/bench-llama.svg" alt="Bar chart of the seconds for the whole task, median of 5 runs, Demiurge against llama.cpp b13304 on the same Intel notebook: conversation 27.1 against 45.9, code 31.5 against 54.0, long reading 61.3 against 123.3, second turn 14.0 against 26.1. Demiurge is 1.7 to 2.0 times faster." width="100%"></p>
+
+The same four tasks in Demiurge and in llama.cpp (build b13304, the official Linux package, processor only), on the same Intel i5-13450HX notebook, inside the same WSL with 10 GB of memory, reading the same file of 48 GB. The model is about 5 times larger than the memory. Both get the same question tokens and one stopwatch times both. 29/12/2026.
+
+| Task | Demiurge | llama.cpp | Faster by |
+|---|---|---|---|
+| Conversation: reads 65 tokens, writes 200 | 27.1 s | 45.9 s | 1.7x |
+| Code: reads 90 tokens, writes 200 | 31.5 s | 54.0 s | 1.7x |
+| Long reading: reads 1,910 tokens, writes 120 | 61.3 s | 123.3 s | 2.0x |
+| Second turn: 36 new tokens, 264 kept, writes 100 | 14.0 s | 26.1 s | 1.9x |
+
+Seconds for the whole task with the program already open, median of 5 runs. In every task the 5 runs of one engine stay outside the range of the other. With the program just opened and the file cache of Linux emptied, the gap is 1.6x to 2.2x.
+
+| | Demiurge | llama.cpp |
+|---|---|---|
+| Writing, tokens per second | 6.0 to 8.4 | 4.4 to 6.0 |
+| First token, short question | 3.2 to 3.9 s | 10 to 12.5 s |
+| First token, question of 1,910 tokens | 38 to 41 s | 96 s |
+| Opening the program | 1.7 s | 5.8 s |
+
+What this says and what it does not:
+
+- **It is the case Demiurge was made for:** a model that does not fit in the memory. Where the model fits, the two were not compared.
+- **llama.cpp ran with its best settings here**, found in a pilot before the round: 12 threads, no draft model, and the read-ahead of Linux at 128 KB. With the read-ahead at 8 MB, the value this WSL came up with, it wrote 0.13 tokens per second. Demiurge ran with 6 threads and its own cache of 6 GB.
+- **The long reading squeezes the memory:** in that task Demiurge pushed about 2.3 GB to the swap of Linux. It was still the faster one.
+- **Time only.** Both engines pick the most likely token, and their answers part after some tokens (in the conversation, at token 50). KL and top-1 agreement against llama.cpp are still not measured.
+- One notebook, one model, no graphics card, energy not measured.
 
 ## How to use
 
@@ -215,6 +245,7 @@ Qwen4 35B in Q8_0, on the processor and the SSD of a Ryzen AI Max (16 threads), 
 | Going on with that conversation (57 tokens more) | 21.6 s | 1.55 s |
 | The kept reading on the SSD (3,017 tokens) | 420 MB | 151 MB, same time to come back |
 | Intel i5-13450HX notebook, 16 GB, 7.6 GB of it for WSL, no AVX-512 | 0.15 words/s | 4.4 words/s; 7.5 tokens/s in the chat |
+| The same notebook with 10 GB for WSL and a cache of 6 GB (`CACHE_GB=6`) | | 8.2 to 8.4 tokens/s |
 
 - Guess and check in 8 languages it was never fitted on: 1.09x to 1.36x. Ceiling with these guesses, knowing the future: 1.59x.
 - Memory: a text of 1,019 tokens takes 13.4 s with 24 GB and 28.9 s with **1 GB**.
