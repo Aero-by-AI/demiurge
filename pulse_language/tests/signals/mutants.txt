@@ -1,0 +1,48 @@
+above	src/Signals.h	> limit.value :	< limit.value :
+judge	src/Signals.h	layer = std::max(layer,	layer = std::min(layer,
+wait	src/Signals.h	word < state.begun + (int64_t)rule.wait	word <= state.begun + (int64_t)rule.wait
+recount	src/Signals.h	state.held = word;	state.held = state.begun;
+once	src/Signals.h	state.spent = rule.once;	;
+fade	src/Signals.h	(double)(over + 1) / ((double)rule.fade + 1)	(double)(over) / ((double)rule.fade + 1)
+rest	src/Signals.h	state.begun = -1;	;
+to_end	src/Signals.h	if (rule.last == 0)	if (false)
+blend	src/Signals.h	- 1) * weight)	- 1))
+same_layer	src/Signals.h	.first.layer > layer	.first.layer >= layer
+later_scale	src/Signals.h	run.laterScales[r][i] = strength;	;
+later_push	src/Signals.h	run.laterPushes[r][i] = strength;	;
+later_skip	src/Signals.h	run.laterSkips[r][i] = weight > 0;	;
+push_layer	src/Signals.h	.pushes[i].layer > layer	.pushes[i].layer >= layer
+cosine	src/Signals.h	(float)(along / size)	(float)(along)
+zero	src/Signals.h	size > 0 ? (float)	size >= 0 ? (float)
+route	src/Signals.h	strength.base + strength.gain * run	strength.base - strength.gain * run
+push_size	src/Signals.h	run.pushes[r][i] * size *	run.pushes[r][i] *
+stop_twice	src/Signals.h	run.stopped[rule.stop] = true;	;
+stop_shut	src/Signals.h	run.stopped[STOP_THINKING] = true;	;
+hear	src/Signals.h	= word == rule.stopWords[0];	= true;
+forced	src/Signals.h	run.forced.erase(run.forced.begin());	run.forced.clear();
+ended	src/Signals.h	run.stopped[STOP_ANSWER] = true;	;
+offset	src/Signals.h	limit.signal += (uint32_t)before;	;
+lonely	src/Signals.h	made.back().circuit.always.clear();	;
+stale	src/Signals.h	error.clear();\n\t\tstd::vector<std::string> lines;	std::vector<std::string> lines;
+size_one	src/Signals.h	if (!(std::fabs(size - 1) < 1e-3))	if (false)
+piece_twice	src/Signals.h	if (rule.scales[i].first == rule.scales[j].first)	if (false)
+plugs	src/SignalsDemiurge.h	ReadLayer(rules.signals, i, leaving);\n\t\t\t\tSetPlugs(rules);	ReadLayer(rules.signals, i, leaving);
+base	src/SignalsDemiurge.h	run.sockets = *base;	;
+streams	src/SignalsDemiurge.h	leaving[k % c.hidden] += residual[k];	leaving[k % c.hidden] = residual[k];
+skip	src/SignalsDemiurge.h	if (SkipsLayer(rules.signals, i))	if (false)
+push_order	src/SignalsDemiurge.h	AddPushes(rules.signals, i, mixed, block);\n\t\t\tAddToStreams(c, residual, block, inject);	AddToStreams(c, residual, block, inject);\n\t\t\tAddPushes(rules.signals, i, mixed, block);
+question	src/SignalsDemiurge.h	t + 1 < question.size()	t + 2 < question.size()
+last_word	src/SignalsDemiurge.h	if (last && !ListActions(*last).empty() &&	if (false && !ListActions(*last).empty() &&
+eject	src/SignalsDemiurge.h	return EjectCircuit(live, name) ||	return
+refresh	src/SignalsDemiurge.h	rules.circuits.end());\n\t\tRefreshRules(rules);	rules.circuits.end());
+answer	src/SignalsDemiurge.h	int32_t token = question.back();	int32_t token = question.front();
+token	src/SignalsDemiurge.h	(uint32_t)token >= c.vocab)\n\t\t\t\t{	false)\n\t\t\t\t{
+py_turn	compiler/signals.py	above == (line.gain > 0)	above
+py_move	compiler/signals.py	(number - line.base) / line.gain	(number + line.base) / line.gain
+py_minus	compiler/signals.py	Line(a - b.base, -b.gain, b.signal)	Line(a - b.base, b.gain, b.signal)
+py_sinal	compiler/signals.py	Line(-a.base, -a.gain, a.signal)	Line(-a.base, a.gain, a.signal)
+py_end	compiler/signals.py	or no.cond is None and not got.keys() & {'Last', 'Fade'}	or no.cond is None
+py_never	compiler/signals.py	if low >= 1 or high <= -1 or low >= high:	if low >= 1 or high <= -1:
+py_proof	compiler/signals.py	            if any(p in rule['scales'] for p in pieces):	            if False:
+py_index	compiler/signals.py	signals[s] = len(signals)	signals[s] = 0
+py_layer	compiler/signals.py	bits(s[0], s[1], rule['line'])	bits(0, s[1], rule['line'])
