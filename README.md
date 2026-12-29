@@ -9,14 +9,39 @@
 <a href="https://discord.gg/Xqzf6Md7jb"><img alt="chat on Discord" src="https://img.shields.io/badge/chat-Discord-5865f2?logo=discord&logoColor=white"></a>
 </p>
 
-**Demiurge** is an engine in C++, written from zero, for the Qwen4 35B (a mixture of experts with linear memory layers). It answers reading the model **straight from the SSD, on the processor alone**: no graphics card, no llama.cpp, no gufo, and with as little as 1 GB of memory. Every answer has **the same bits** as the reference engine.
+**Demiurge** is an engine in C++, written from zero, for the Qwen4 35B (a mixture of experts with linear memory layers). It answers reading the model **straight from the SSD, on the processor alone**: no graphics card, no llama.cpp, no gufo, and with as little as 1 GB of memory. Its sums give **the same bits** as gufo's CPU reference code on the same file ([what was compared](#at-a-glance)).
 
 It is not only an engine that answers. Every piece of the model has an address and a socket, and so it is also a **debugger** (which pieces chose this word?), an **editor** (change, switch off or replace a piece while the model runs, and the file is never written), the place where **[Pulse Core](https://github.com/Aero-by-AI/pulse-core) circuits** run, and where a conversation becomes a **memory in the weights**.
 
 > Qwen4 engine by Peasant Smith / Project Maya - https://github.com/mw00/project-maya
 > (for the parts in `direct_query/src/maya` and what `direct_query/ORIGEM-MAYA.md` lists)
 
-[Circuits](#circuits-memory-in-the-weights) · [What it is for](#what-it-is-for) · [Beside gufo and llama.cpp](#beside-gufo-and-llamacpp) · [How to use](#how-to-use) · [What it does](#what-it-does) · [Numbers](#numbers) · [How it works](#how-it-works) · [The chat commands](#the-chat-commands) · [The tools](#the-tools) · [Where it stands](#where-it-stands) · [What was tried and did not pass](#what-was-tried-and-did-not-pass) · [Folders](#folders)
+[At a glance](#at-a-glance) · [Circuits](#circuits-memory-in-the-weights) · [What it is for](#what-it-is-for) · [Beside gufo and llama.cpp](#beside-gufo-and-llamacpp) · [How to use](#how-to-use) · [What it does](#what-it-does) · [Numbers](#numbers) · [How it works](#how-it-works) · [The chat commands](#the-chat-commands) · [The tools](#the-tools) · [Where it stands](#where-it-stands) · [What was tried and did not pass](#what-was-tried-and-did-not-pass) · [Folders](#folders)
+
+## At a glance
+
+**Model.** `Qwen4-35B-A3B` in GGUF, and it is quantised: `Q8_0` weights, some tensors in `BF16` and `F32`, the embedding and n-gram tables in `IQ4_NL`. About 48 GB on disk.
+
+**Speed.** Tokens per second, on the same Ryzen AI Max:
+
+| | Prefill (reading) | Decode (writing) |
+|---|---|---|
+| Demiurge, processor and SSD, 16 threads | 130 (3,017 tokens), 76 (1,018 tokens) | about 24; 28 to 29 with the model's own next-token guesser (MTP) |
+| gufo, graphics card | about 1,630 | 52 to 66 |
+
+Decode is with the weights already in memory. On an Intel notebook with 7.6 GB of memory: 7.5 in the chat. If the model fits on your graphics card, gufo is faster; Demiurge is for when it does not fit, and for looking inside.
+
+**Fidelity.** "The reference" in this page is the CPU reference code of gufo 0.42, reading the same GGUF.
+
+| Compared with | What was measured | Result |
+|---|---|---|
+| gufo's CPU reference code | 24 real tokens, 63,326,236 values | 0 different |
+| Our own slower path, for the faster ones | 19,759,872 values and 130 generated words | 0 different |
+| gufo on the graphics card | one prompt | not the same bits: same top 5 in the same order, gaps between the scores off by up to 0.21 |
+| llama.cpp | top-1 agreement and KL | **not measured yet** |
+| The unquantised model | top-1 agreement and KL | **not measured yet** |
+
+Zero different values means KL 0 and 100% top-1 agreement on what was compared. It says the engine follows that reference; it says nothing about what `Q8_0` loses against the unquantised model. The 24 tokens are too few to reach the attention indexer (it starts at 2,052 positions), which was compared with the reference on small models only.
 
 ## Circuits: memory in the weights
 
@@ -69,9 +94,9 @@ So the lock was not a missing fact, and opening it did not need a big change. It
 - **To see inside an answer.** Ask which heads and experts chose a word, take them out and see if the answer changes, against pieces drawn at random.
 - **To change the model while it runs.** Switch a piece off, change its strength, apply an edit or a circuit, and take it out again. The file of the model is never written, and a hash proves the weights came back.
 - **To study memory.** How long each head really holds a word, which heads carry an old conversation, and how to put a conversation in the weights instead of in the context.
-- **To do research that needs exact numbers.** Every answer has the bits of the reference, so a difference you measure comes from your change and not from the engine.
+- **To do research that needs exact numbers.** The sums follow the reference bit by bit (see [At a glance](#at-a-glance)), so a difference you measure comes from your change and not from the engine.
 
-- **To debug another engine.** Demiurge works beside the engine you already use (gufo, llama.cpp): it is the exact reference that says what every layer should have given, and its parts go into that engine. See [Beside gufo and llama.cpp](#beside-gufo-and-llamacpp).
+- **To debug another engine.** Demiurge works beside the engine you already use (gufo, llama.cpp): it follows gufo's CPU reference code and says what every layer should have given, and its parts go into that engine. See [Beside gufo and llama.cpp](#beside-gufo-and-llamacpp).
 
 It is a research engine for one family of models (see [Where it stands](#where-it-stands)), not a replacement for llama.cpp.
 
@@ -157,7 +182,7 @@ They run on models of a few megabytes with drawn weights, made by `direct_query/
 | | What | Where |
 |---|---|---|
 | **Answers from the disk** | Reads only the experts the router asks for, each one once, straight from the SSD. The model never has to fit in memory. | `ExpertStream.h`, `ExpertCache.h`, `Block.h` |
-| **Same bits** | The order of every sum and every rounding is that of the reference. Checked value by value, not by tolerance. | `Ops.h`, `Step.h`, `FewColumns.h`, `tests/` |
+| **Same bits** | The order of every sum and every rounding is that of the reference (gufo's CPU code). Checked value by value, not by tolerance. | `Ops.h`, `Step.h`, `FewColumns.h`, `tests/` |
 | **Guess and check** | A cheap guesser proposes the next words, the model checks them in one block. The answer is the one of the model alone; the guesser only decides how fast it comes. | `Predict.h`, `Draft.h` |
 | **Whole vocabulary in 2 bits** | The best word among all of them without reading the whole output matrix. Works in any language. | `SmallOutput.h` |
 | **Reading kept on the SSD** | A text already read is not read again: the next question that starts the same way goes on from the file, compressed and used without decompressing. | `Reading.h` |
@@ -198,7 +223,8 @@ Qwen4 35B in Q8_0, on the processor and the SSD of a Ryzen AI Max (16 threads), 
 
 **Equality**
 
-- 19,759,872 values of the Qwen4 against the reference reading, and 130 generated words: 0 different.
+- 24 real tokens of the Qwen4 against gufo's CPU reference code: 63,326,236 values, 0 different.
+- The faster paths against our own slower one, on the Qwen4: 19,759,872 values and 130 generated words, 0 different.
 - Reading kept and compressed: 102,943,745 values of the state compared, 0 different besides the one planted to prove the test sees an error.
 - An expert switched off at the socket = the same bytes zeroed in the weights: 0 bits different.
 - Branches against one answer at a time: 0 bits different.
