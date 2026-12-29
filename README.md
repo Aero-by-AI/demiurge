@@ -9,7 +9,7 @@
 <a href="https://discord.gg/Xqzf6Md7jb"><img alt="chat on Discord" src="https://img.shields.io/badge/chat-Discord-5865f2?logo=discord&logoColor=white"></a>
 </p>
 
-**Demiurge** is an engine in C++, written from zero, for the Qwen4 35B (a mixture of experts with linear memory layers). It answers reading the model **straight from the SSD, on the processor alone**: no graphics card, no llama.cpp, no gufo, and with as little as 1 GB of memory. Its sums give **the same bits** as gufo's CPU reference code on the same file ([what was compared](#at-a-glance)).
+**Demiurge** is an engine in C++, written from zero, for the Qwen4 35B (a mixture of experts; 30 of its 40 layers are Gated DeltaNet, a linear attention, and every 4th one is full attention). It answers reading the model **straight from the SSD, on the processor alone**: no graphics card, no llama.cpp, no gufo, and with as little as 1 GB of memory. Its sums give **the same bits** as gufo's CPU reference code on the same file ([what was compared](#at-a-glance)).
 
 It is not only an engine that answers. Every piece of the model has an address and a socket, and so it is also a **debugger** (which pieces chose this word?), an **editor** (change, switch off or replace a piece while the model runs, and the file is never written), the place where **[Pulse Core](https://github.com/Aero-by-AI/pulse-core) circuits** run, and where a conversation becomes a **memory in the weights**.
 
@@ -191,7 +191,7 @@ They run on models of a few megabytes with drawn weights, made by `direct_query/
 | **A socket on every piece** | Read it, change its strength, put another value in its place or switch it off, in chosen words, while the model runs. | `Sockets.h`, `PlugList.h` |
 | **Edits over the file** | An edit is a small file of byte pieces applied in memory. The GGUF is only read. | `Overlay.h`, `dq_compare` |
 | **Answer trace** | Splits the choice of a word into one parcel per head, expert, entry word and n-gram table; then tests it by taking the pieces out, against draws of the same kind. | `answer_trace/` |
-| **How long the memory holds** | For each head of the memory layers, how long it really keeps each word of a text. | `MemoryTrace.h`, `dq_memory`, `dq_forget` |
+| **How long the memory holds** | For each head of the Gated DeltaNet (linear attention) layers, how long it really keeps each word of a text. | `MemoryTrace.h`, `dq_memory`, `dq_forget` |
 | **Pulse Core circuits** | Compiled circuits go in and out of the open model by name, between two answers, and the conversation goes on. Rules act word by word. | `pulse_language/` |
 | **Memory in the weights** | What a conversation changes in the answers becomes a small change of the weights; the engine starts empty and answers as if it still held it. Or a circuit that fires once and leaves. | `Inject.h`, `FireOnce.h`, `Route.h`, `PulseMemory.h` |
 | **AMD and Intel** | AVX-512, AVX2 with AVX-VNNI and plain AVX2 from the same code. | `direct_query_fast/Wide.h`, `demiurge_kit/build.sh` |
