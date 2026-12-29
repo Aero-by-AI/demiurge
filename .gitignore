@@ -1,0 +1,12 @@
+__pycache__/
+build/
+direct_query/oracle/gen/
+settings.json
+conversation.json
+demiurge_kit/memory/
+*.gguf
+*.fire
+*.psm
+*.exe
+*.obj
+*.log
