@@ -1,5 +1,12 @@
 """Tests of the language, without a model: programs, errors, programs assembled from the real traces, the examples of the page
-and the old tests of the Linguagem tab over the extended compiler.    test_language.py [FOLDER]   also leaves the .circuit files there"""
+and the old tests of the Linguagem tab over the extended compiler.    test_language.py [FOLDER]   also leaves the .circuit files there
+
+Programs, errors and broken sources need nothing else and run in a clean clone. The others read data that is not in the repository,
+and each one is skipped, with its reason, when its data is not there:
+    vocab/qwen4.gguf           the vocabulary: a copy of the model's GGUF (the first file is enough, no weight is read)
+    cases/, docs/              the directions measured in the model and the pages of the language
+    ../answer_trace/runs/, ../answer_trace/texts/    the traces and the texts measured on the engine
+    ../../tests.py             the tests of the Linguagem tab of live-weights"""
 import contextlib
 import io
 import json
@@ -20,9 +27,16 @@ from directions import Directions  # noqa: E402
 from words import Words  # noqa: E402
 
 RUNS, TESTS_PY = HERE.parent / 'answer_trace' / 'runs', HERE.parents[1] / 'tests.py'
-TEXTS, WORDS = HERE.parent / 'answer_trace' / 'texts', Words(HERE / 'vocab' / 'qwen4.gguf')
-CASES = Directions(HERE / 'cases', WORDS.layers, WORDS.hidden)
+TEXTS, VOCAB = HERE.parent / 'answer_trace' / 'texts', HERE / 'vocab' / 'qwen4.gguf'
+WORDS = CASES = None                                                    # read by load_model, only for the tests that use them
 done, failures = 0, []
+
+
+def load_model():
+    global WORDS, CASES
+    if WORDS is None:
+        WORDS = Words(VOCAB)
+        CASES = Directions(HERE / 'cases', WORDS.layers, WORDS.hidden)
 
 
 def check(good, what):
@@ -33,6 +47,8 @@ def check(good, what):
 
 
 def compiled(source):
+    if WORDS is None:                                                   # no model here: enough for programs without questions and concepts
+        return pulse.write_circuits(pulse.compile_program(source))
     return pulse.write_circuits(pulse.compile_program(source, dict(layers=WORDS.layers, regions=CASES.names)), WORDS, CASES)
 
 
@@ -276,15 +292,20 @@ if __name__ == '__main__':
     target = Path(sys.argv[1]) if len(sys.argv) > 1 else None
     if target:
         target.mkdir(parents=True, exist_ok=True)
-    test_programs()
-    test_questions(target)
-    test_weights(target)
-    test_errors()
-    test_broken_sources()
-    test_traces(target)
-    test_page()
-    test_old_language()
+    if VOCAB.exists():
+        load_model()
+    model = [VOCAB, HERE / 'cases']
+    skipped = 0
+    for test, needs, given in ((test_programs, [], ()), (test_questions, model + [TEXTS / 'questions.json'], (target,)), (test_weights, model, (target,)),
+                               (test_errors, [], ()), (test_broken_sources, [], ()), (test_traces, model + [RUNS / 'd-fact1.jsonl'], (target,)),
+                               (test_page, model + [HERE / 'docs'], ()), (test_old_language, [TESTS_PY], ())):
+        missing = [str(p) for p in needs if not p.exists()]
+        if missing:
+            skipped += 1
+            print(f"SKIPPED {test.__name__}: not here: {', '.join(missing)}")
+        else:
+            test(*given)
     for failure in failures:
         print('FAIL', failure)
-    print(f'{done - len(failures)} of {done} passed')
+    print(f'{done - len(failures)} of {done} passed' + (f', {skipped} groups of tests skipped for data that is not here (see the top of this file)' if skipped else ''))
     sys.exit(bool(failures))

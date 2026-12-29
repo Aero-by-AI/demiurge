@@ -72,11 +72,13 @@ class Chat:
             if not os.path.isfile(path): return "Não achei esse arquivo."
             with open(path, "rb") as f:
                 if f.read(4) != b"GGUF": return "Esse arquivo não é um GGUF."
-            self.state, self.problem = "opening", ""
-        SETTINGS.write_text(json.dumps(dict(read_settings(), model=path), ensure_ascii=False), "utf-8"); self.tell(); threading.Thread(target=self.begin, daemon=True).start()
+            previous = self.state, self.problem; self.state, self.problem = "opening", ""
+        try: SETTINGS.write_text(json.dumps(dict(read_settings(), model=path), ensure_ascii=False), "utf-8")
+        except OSError as e: self.tell(state=previous[0], problem=previous[1]); return f"Não consegui guardar o caminho do modelo em {SETTINGS}: {e}"  # Back to where it was: the page asks again.
+        self.tell(); threading.Thread(target=self.begin, args=(path,), daemon=True).start()
 
-    def begin(self):
-        self.model = os.environ.get("MODEL") or read_settings().get("model", "")
+    def begin(self, chosen=""):
+        self.model = chosen or os.environ.get("MODEL") or read_settings().get("model", "")  # chosen: what the page has just given wins over a MODEL that points to no file.
         if not os.path.isfile(self.model): return self.tell(state="nomodel")
         try: self.program = engine.pick(); hold_read_ahead(self.model); self.open()
         except Exception as e: print("engine:", e, flush=True); self.tell(state="broken", problem=str(e) or type(e).__name__)
@@ -367,7 +369,10 @@ class Chat:
     def clear(self):
         with self.change:
             if self.state != "ready": return "Espere a resposta terminar ou aperte Parar."
-        self.tell(messages=[], ids=[], memory=None, asleep=None, slept=0, facts=[]); self.save()
+            self.state = "tool"  # Taken under the lock: a message sent meanwhile is refused, not erased.
+        try: self.messages, self.ids, self.memory, self.asleep, self.slept, self.facts = [], [], None, None, 0, []; self.save()
+        except OSError as e: return f"A conversa foi limpa, mas não foi guardada no disco: {e}"
+        finally: self.tell(state="ready")
 
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"

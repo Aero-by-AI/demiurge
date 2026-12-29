@@ -8,6 +8,7 @@ import fcntl, json, os, pathlib, queue, subprocess, sys, threading, time
 
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent)]
+sys.path.append(str(HERE.parents[1] / "demiurge_kit" / "panel"))  # The tokenizer shipped with the panel; last, so that nothing of the panel hides a module of ours.
 args = sys.argv[1:]; IDLE = float(args[args.index("--idle") + 1]) if "--idle" in args else 600
 ENGINE, MODEL = args[0], args[1]; PLAIN = "--no-tokenizer" in args; EXTRA = ["--any-shape"] if "--any-shape" in args else []
 LOCK = os.environ.get("TRACE_LOCK", "/tmp/answer-trace.lock")
