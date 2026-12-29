@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Demiurgo</title>
+<style>
+:root{color-scheme:dark;--bg:#14161a;--side:#1b1e24;--line:#2c313a;--text:#e7e9ed;--soft:#98a0ad;--own:#26406b;--act:#5b9cf5}
+*{box-sizing:border-box}html,body{height:100%;margin:0}
+body{display:flex;flex-direction:column;background:var(--bg);color:var(--text);font:16px/1.55 "Segoe UI",system-ui,sans-serif}
+header{display:flex;align-items:center;gap:16px;padding:12px 20px;background:var(--side);border-bottom:1px solid var(--line)}
+h1{font-size:18px;margin:0}#status{color:var(--soft);font-size:14px;flex:1}
+button{font:inherit;font-size:15px;border:1px solid var(--line);border-radius:8px;padding:8px 16px;background:transparent;color:var(--text);cursor:pointer}
+button:hover:not(:disabled){border-color:var(--act)}button:disabled{opacity:.45;cursor:default}button:focus-visible,textarea:focus-visible{outline:2px solid var(--act);outline-offset:1px}
+main{flex:1;overflow-y:auto;padding:24px 20px}#list{max-width:820px;margin:0 auto;display:flex;flex-direction:column;gap:20px}
+.user{align-self:flex-end;max-width:80%;background:var(--own);border-radius:12px;padding:10px 14px;white-space:pre-wrap;overflow-wrap:anywhere}
+.assistant{overflow-wrap:anywhere}.assistant>:first-child{margin-top:0}
+.info{color:var(--soft);font-size:13px;margin-top:8px}.error{color:#ff9c8f}
+.assistant h2,.assistant h3,.assistant h4{font-size:18px;margin:20px 0 6px}.assistant p{margin:0 0 10px}.assistant ul,.assistant ol{margin:0 0 10px;padding-left:24px}
+pre{background:#0d0f12;border:1px solid var(--line);border-radius:8px;padding:12px;overflow-x:auto}code{font:14px/1.5 Consolas,monospace}p code,li code,td code{background:#0d0f12;border-radius:4px;padding:1px 5px}
+.wide{overflow-x:auto}table{border-collapse:collapse;margin:0 0 10px}td,th{border:1px solid var(--line);padding:5px 10px;text-align:left}hr{border:0;border-top:1px solid var(--line)}
+#empty{color:var(--soft);text-align:center;margin-top:18vh}
+.tool{border:1px solid var(--line);border-left:3px solid #d9a441;border-radius:8px;padding:10px 14px;background:#191c21;overflow-wrap:anywhere}
+.tool.sister{border-left-color:#58c08a}.tool.wrong{border-left-color:#ff9c8f}
+.tool .who{font-size:13px;color:var(--soft);text-transform:uppercase;letter-spacing:.04em;margin:0 0 6px}.tool .who b{color:var(--text)}
+.tool .asked{white-space:pre-wrap;margin:0 0 12px}.tool .said>:first-child{margin-top:0}.tool .said>:last-child{margin-bottom:0}
+.tool dl{margin:0 0 8px;display:grid;grid-template-columns:auto 1fr;gap:2px 12px;font-size:14px}.tool dt{color:var(--soft)}.tool dd{margin:0;white-space:pre-wrap}
+.tool pre{margin:6px 0 0;max-height:320px;overflow:auto;white-space:pre-wrap}.tool summary{cursor:pointer;color:var(--soft);font-size:14px}
+.bar b{align-self:center;min-width:86px;color:var(--soft);font-weight:400;font-size:14px}.bar{display:flex;flex-wrap:wrap;gap:8px;padding:10px 20px;background:var(--side);border-bottom:1px solid var(--line)}.row{display:flex;flex-wrap:wrap;gap:8px}.row i{align-self:center;color:var(--soft);font-size:14px}.bar .on{border-color:var(--act);color:var(--act)}
+#make{max-width:none;margin:0;padding:12px 20px;background:var(--side);border-bottom:1px solid var(--line);flex-wrap:wrap}#make[hidden]{display:none}#name{font:inherit;color:var(--text);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px 12px;min-width:220px}#body{min-width:min(100%,320px)}
+#where{max-width:none;margin:0;padding:12px 20px;background:var(--side);border-bottom:1px solid var(--line)}#where[hidden]{display:none}#path{flex:1;font:inherit;color:var(--text);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px 12px}
+footer{padding:12px 20px 18px;background:var(--side);border-top:1px solid var(--line)}form{max-width:820px;margin:0 auto;display:flex;gap:10px;align-items:flex-end}
+textarea{flex:1;resize:none;max-height:220px;font:inherit;color:var(--text);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px 12px}
+#go{background:var(--act);border-color:var(--act);color:#0b1220;font-weight:600}#problem{max-width:820px;margin:0 auto 8px;color:#ff9c8f;font-size:14px}#problem:empty{display:none}
+</style></head><body>
+<header><h1>Demiurgo</h1><div id="status" role="status">Abrindo…</div><button id="rest" type="button">Dormir</button><button id="new" type="button">Nova conversa</button></header>
+<div class="bar"><b>Circuitos</b><span id="files" class="row"></span></div>
+<div class="bar"><b>Memórias</b><span id="kept" class="row"></span><button id="none" type="button">Sem memória</button><button id="rec" type="button">Gravar um texto…</button></div>
+<form id="make" hidden><input id="name" placeholder="Nome (letras e números)" aria-label="Nome da memória"><textarea id="body" rows="5" placeholder="Escreva os fatos que ela deve lembrar. Até uns 9 por memória." aria-label="Texto que vira memória"></textarea><button>Gravar e injetar</button></form>
+<form id="where" hidden><input id="path" placeholder="Caminho do primeiro arquivo .gguf do modelo" aria-label="Caminho do modelo"><button>Abrir modelo</button></form>
+<main><div id="list"></div></main>
+<footer><div id="problem" role="alert"></div><form><textarea id="text" rows="1" placeholder="Escreva sua mensagem" aria-label="Mensagem" autofocus></textarea><button id="go">Enviar</button></form></footer>
+<script>
+const $ = id => document.getElementById(id), num = (x, d = 1) => x.toLocaleString('pt-BR', {maximumFractionDigits: d, minimumFractionDigits: d});
+let now = {version: 0, state: 'opening', messages: []}, sent = false;
+const safe = s => s.replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
+const inline = s => safe(s).split(/(`[^`]+`)/).map(x => /^`[^`]+`$/.test(x) ? '<code>' + x.slice(1, -1) + '</code>' : x.replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/(^|[^*\w])\*([^*\s][^*]*)\*/g, '$1<i>$2</i>')).join('');
+function draw(text) {  // Headings, lists, tables, code and paragraphs.
+  const out = [], lines = text.split('\n'), row = l => l.trim().replace(/^\||\|$/g, '').split('|').map(c => inline(c.trim()));
+  const item = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/;
+  for (let i = 0; i < lines.length;) {
+    const l = lines[i]; let m;
+    if (/^\s*```/.test(l)) { const code = []; for (i++; i < lines.length && !/^\s*```/.test(lines[i]); i++) code.push(lines[i]); i++; out.push('<pre><code>' + safe(code.join('\n')) + '</code></pre>'); }
+    else if (m = l.match(/^(#{1,6})\s+(.*)/)) { const h = Math.min(m[1].length + 1, 4); out.push(`<h${h}>${inline(m[2])}</h${h}>`); i++; }
+    else if (/^\s*([-*_])\s*(\1\s*){2,}$/.test(l)) { out.push('<hr>'); i++; }
+    else if (l.includes('|') && /^[\s|:-]*-[\s|:-]*$/.test(lines[i + 1] || '') && lines[i + 1].includes('|')) {
+      let t = '<div class="wide"><table><tr>' + row(l).map(c => `<th>${c}</th>`).join('') + '</tr>';
+      for (i += 2; i < lines.length && lines[i].includes('|'); i++) t += '<tr>' + row(lines[i]).map(c => `<td>${c}</td>`).join('') + '</tr>';
+      out.push(t + '</table></div>'); }
+    else if (m = l.match(item)) { let html = '', open = [];
+      for (; i < lines.length && ((m = lines[i].match(item)) || (/^\s+\S/.test(lines[i]) && open.length)); i++) {
+        if (!m) { html += '<br>' + inline(lines[i].trim()); continue; }
+        const deep = m[1].length, kind = /\d/.test(m[2]) ? 'ol' : 'ul';
+        while (open.length > 1 && open.at(-1).deep > deep) html += `</li></${open.pop().kind}>`;
+        if (!open.length || open.at(-1).deep < deep) { open.push({deep, kind}); html += kind === 'ol' ? `<ol start="${parseInt(m[2])}"><li>` : '<ul><li>'; } else html += '</li><li>';
+        html += inline(m[3]); }
+      while (open.length) html += `</li></${open.pop().kind}>`; out.push(html); }
+    else if (!l.trim()) i++;
+    else { const p = []; do p.push(inline(lines[i++])); while (i < lines.length && lines[i].trim() && !/^\s*(```|#{1,6}\s|[-*+]\s|\d+[.)]\s)/.test(lines[i])); out.push('<p>' + p.join('<br>') + '</p>'); }
+  }
+  return out.join('');
+}
+function info(m, last) {
+  if (m.error) return `<div class="info error">Deu erro: ${safe(m.error)}</div>`;
+  if (!m.tokens) return last && now.state === 'reading' ? `<div class="info">Lendo a mensagem… ${now.reading}%</div>` : '';
+  const speed = m.seconds && m.tokens > 1 ? ` (${num((m.tokens - 1) / m.seconds)} por segundo)` : '', why = m.reason === 'cancel' ? ' · parada por você' : m.reason === 'limit' ? ' · cortada no limite de tamanho' : '';
+  return `<div class="info">${m.tokens} tokens em ${num(m.seconds)} s${speed} · mensagem lida em ${num(m.read_seconds)} s${why}</div>`;
+}
+const NAMES = {olhar_estado: 'olhou o estado da irmã', listar_pecas: 'listou peças', ler_peca: 'leu uma peça', mudar_peca: 'mudou uma peça da irmã', desfazer: 'desfez a última mudança', restaurar: 'devolveu o original à irmã', ver_painel: 'olhou o que o laboratório mostra', abrir_vista: 'abriu uma vista do laboratório'};
+function tool(m) {  // What she did with a tool, and what came back.
+  const time = m.seconds != null ? ` · ${num(m.seconds)} s` : '', wait = m.running ? '<div class="info">Esperando a resposta…</div>' : '';
+  if (!m.name) return `<p class="who">Aviso</p><div class="said">${safe(m.text)}</div>`;
+  if (m.name === 'perguntar_irma' && !m.wrong) {
+    const said = m.text.replace(/^Answer \([^)]*\): ?/, '');
+    return `<p class="who"><b>Lira</b> perguntou à irmã</p><div class="asked">${safe(m.args.texto || '')}</div>` + (m.running ? wait : `<p class="who"><b>Irmã</b> (Qwen4 na placa da Strix) respondeu${time}</p><div class="said">${draw(said)}</div>`);
+  }
+  const args = Object.entries(m.args || {}).map(([k, v]) => `<dt>${safe(k)}</dt><dd>${safe(String(v))}</dd>`).join('');
+  const body = m.running ? wait : m.text.length > 700 ? `<details><summary>${m.wrong ? 'Não deu certo' : 'O que voltou'} (${m.text.length.toLocaleString('pt-BR')} letras)${time}</summary><pre><code>${safe(m.text)}</code></pre></details>` : `<p class="who">${m.wrong ? 'Não deu certo' : 'O que voltou'}${time}</p><pre><code>${safe(m.text)}</code></pre>`;
+  return `<p class="who"><b>Lira</b> ${NAMES[m.name] || 'chamou ' + safe(m.name)} <code>${safe(m.name)}</code></p>` + (args ? `<dl>${args}</dl>` : '') + body;
+}
+function show() {
+  const main = document.querySelector('main'), low = main.scrollHeight - main.scrollTop - main.clientHeight < 60, list = $('list'), n = now.messages.length;
+  if (!n) list.innerHTML = '<div id="empty">Converse com ela e aperte Dormir: a conversa vira um circuito. Ao Acordar, o circuito dispara uma vez e ela lembra.</div>';
+  else { $('empty')?.remove(); while (list.children.length > n) list.lastChild.remove();
+    now.messages.forEach((m, i) => { let e = list.children[i]; if (!e) list.append(e = document.createElement('div')); e.className = m.role === 'tool' ? 'tool' + (m.wrong ? ' wrong' : m.name === 'perguntar_irma' ? ' sister' : '') : m.role;
+      const html = m.role === 'user' ? safe(m.text) : m.role === 'tool' ? tool(m) : draw(m.text) + info(m, i === n - 1); if (e.shown !== html) { e.innerHTML = html; e.shown = html; } }); }
+  if (low || sent) main.scrollTop = main.scrollHeight; sent = false;
+  const busy = now.state === 'reading' || now.state === 'writing' || now.state === 'tool';
+  const bar = JSON.stringify([now.kept, now.memory?.name, now.state]);
+  if (bar !== $('kept').shown) { $('kept').shown = bar; $('kept').replaceChildren(...(now.kept || []).map(k => { const b = document.createElement('button'); b.type = 'button'; const z = /^sono\/(..)(..)-(..)(..)/.exec(k); b.textContent = (z ? `conversa de ${z[2]}/${z[1]} ${z[3]}:${z[4]}` : k); b.disabled = now.state !== 'ready'; b.className = now.memory?.name === k ? 'on' : ''; b.onclick = () => post('/send', {text: '/lembrar ' + k}); return b; }));
+    $('none').disabled = $('rec').disabled = $('make').querySelector('button').disabled = now.state !== 'ready'; $('none').className = now.memory ? '' : 'on'; }
+  const inside = JSON.stringify([now.files, now.circuits, now.state]);
+  if (inside !== $('files').shown) { $('files').shown = inside; const all = (now.files || []).map(k => { const b = document.createElement('button'), on = now.circuits.includes(k); b.type = 'button'; b.textContent = (on ? 'Remover ' : 'Injetar ') + k; b.className = on ? 'on' : ''; b.disabled = now.state !== 'ready'; b.onclick = () => post('/send', {text: (on ? '/remover ' : '/injetar ') + k}); return b; });
+    if (!all.length) { const i = document.createElement('i'); i.textContent = 'Nenhum. Ponha arquivos .circuit na pasta circuits.'; all.push(i); } $('files').replaceChildren(...all); }
+  $('where').hidden = now.state !== 'nomodel' && now.state !== 'broken';
+  $('rest').textContent = now.asleep ? 'Acordar' : 'Dormir'; $('rest').disabled = now.state !== 'ready' || (!now.asleep && !now.messages.some(m => m.role === 'user')); $('text').disabled = !!now.asleep;
+  $('status').textContent = now.asleep && now.state === 'ready' ? 'Dormindo' : {opening: 'Abrindo o modelo…', loading: `Lendo a conversa guardada… ${now.reading}%`, nomodel: 'Diga onde está o modelo', broken: 'O motor não abriu: ' + (now.problem || 'veja a janela do Demiurgo'), lost: 'Desligado. Abra o Demiurgo pelo atalho.'}[now.state] || `${now.used.toLocaleString('pt-BR')} de ${now.context.toLocaleString('pt-BR')} tokens usados nesta conversa`;
+  $('go').textContent = busy ? 'Parar' : 'Enviar'; $('go').disabled = !busy && now.state !== 'ready' || !!now.asleep; $('new').disabled = now.state !== 'ready' || !n;
+}
+const post = async (path, body = {}) => { try { const r = await (await fetch(path, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)})).json(); $('problem').textContent = r.problem || ''; return !r.problem; } catch { $('problem').textContent = 'O Demiurgo não respondeu.'; return false; } };
+const fit = () => { const t = $('text'); t.style.height = 'auto'; t.style.height = t.scrollHeight + 2 + 'px'; };
+document.querySelector('footer form').onsubmit = async e => { e.preventDefault(); if (now.state === 'reading' || now.state === 'writing' || now.state === 'tool') return post('/stop'); const t = $('text'); if (!t.value.trim() || now.state !== 'ready') return; sent = true; if (await post('/send', {text: t.value})) { t.value = ''; fit(); } };
+$('text').oninput = fit; $('text').onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (now.state === 'ready') document.querySelector('footer form').requestSubmit(); } };
+$('none').onclick = () => post('/send', {text: '/esquecer'}); $('rec').onclick = () => { $('make').hidden = !$('make').hidden; if (!$('make').hidden) $('name').focus(); };
+$('make').onsubmit = async e => { e.preventDefault(); if (await post('/send', {text: '/gravar ' + $('name').value.trim() + ' ' + $('body').value.trim()})) { $('name').value = $('body').value = ''; $('make').hidden = true; } };
+$('rest').onclick = () => post('/send', {text: now.asleep ? 'acordar' : 'dormir'});
+$('where').onsubmit = e => { e.preventDefault(); post('/model', {path: $('path').value}); };
+$('new').onclick = async () => { await post('/new'); $('text').focus(); };
+(async () => { for (;;) { try { now = await (await fetch('/state?v=' + now.version)).json(); } catch { now.state = 'lost'; now.version = 0; await new Promise(r => setTimeout(r, 2000)); } show(); } })();
+</script></body></html>

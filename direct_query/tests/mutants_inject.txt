@@ -1,0 +1,19 @@
+sign|direct_query/src/Inject.h|teacher.residual\[at + i\] - climb.residual\[at + i\]|climb.residual[at + i] - teacher.residual[at + i]
+no_ridge|direct_query/src/Inject.h|part\[(size_t)a \* size + a\] += ridge;|;
+way_lost|direct_query/src/Inject.h|residual\[j\] += way \* give\[j\]|residual[j] += give[j]
+share_lost|direct_query/src/Inject.h|block\[i\] += give\[i\] \*= share|block[i] += give[i]
+share_solve|direct_query/src/Inject.h| \* GetSigmoid(part.shared\[v / c.streams\])|
+shared_off|direct_query/src/Inject.h|if (InjectPlace\* place = FindPlace(&inject, layer, true))|if (InjectPlace* place = nullptr)
+block_off|direct_query/src/Inject.h|if (InjectPlace\* place = FindPlace(&inject, layer, false))|if (InjectPlace* place = nullptr)
+old_lost|direct_query/src/Inject.h|climb.teacher ? FindPlace(old, i, false) : nullptr|nullptr
+teacher_cold|direct_query/src/Inject.h|climb.teacher ? lived : blank|blank
+not_cut|direct_query/src/Inject.h|CutAttention(c, run.attention\[i\], held);|;
+heads_not_cut|direct_query/src/Inject.h|CutAttention(c, lived.attention\[i\], held);|;
+rank_one_less|direct_query/src/Inject.h|r < place.rank; r++)$|r + 1 < place.rank; r++)
+no_scale|direct_query/src/Inject.h|row\[i\] = scale \* _mm|row[i] = _mm
+hash_unchecked|direct_query/src/Inject.h|if (hash != HashBytes|if (false \&\& hash != HashBytes
+no_turns|direct_query/src/Inject.h|INJECT_TURNS = 30|INJECT_TURNS = 0
+guard_taught|direct_query/src/Inject.h|bool teaches = probe.kind == PROBE_FIT|bool teaches = probe.kind != PROBE_CHECK
+eject_keeps|intel/chat/dq_chat.cpp|circuit = Inject{};|;
+inject_keeps_context|intel/chat/dq_chat.cpp|circuit = std::move(read);|circuit = std::move(read); if (false)
+back_keeps|direct_query/src/Inject.h|run.linear = mark.linear;|;

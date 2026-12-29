@@ -1,0 +1,17 @@
+step|direct_query/src/Route.h|\*segment, work.read.x.data()|*segment, route.x.data()
+segment|direct_query/src/Route.h|nullptr : &route.segments\[at\]|nullptr : \&route.segments[0]
+late|direct_query/src/Route.h|t >= route.segments\[at\].first|t > route.segments[at].first
+wire_kept|direct_query/src/Route.h|collect(work, i);|{ if (i + 1 == c.layers \&\& segment) AddRoute(route, *segment, work.read.x.data(), work.block.data()); collect(work, i); }
+last_token|direct_query/src/Route.h|t < route.count; t++|t + 1 < route.count; t++
+sign|direct_query/src/Route.h|push\[i\] += step|push[i] -= step
+ridge|direct_query/src/Route.h|ROUTE_RIDGE = 1e-3|ROUTE_RIDGE = 1e3
+no_shuffle|direct_query/src/Route.h|order\[random() % i\]|order[i]
+hash_unchecked|intel/chat/dq_chat.cpp|HashTokens(held) == route.hash|true
+inner_no_wire|direct_query/src/Route.h|if (way != WAKE_NO_WIRE)|if (false)
+inner_segment|direct_query/src/Route.h|AddRoute(route, wire,|AddRoute(route, route.segments[0],
+inner_not_collected|intel/chat/dq_chat.cpp|options.blockDone = collect; // The rows|// The rows
+inner_unchecked|intel/chat/dq_chat.cpp|bool same = HashTokens(said) == route.hash|bool same = true
+carry_wake|direct_query/src/Route.h|token = route.carried\[carry++\].token|carry++
+carry_fire|direct_query/src/Route.h|said\[one.step + 1\] = one.token|said[one.step] = one.token
+carry_wrong|direct_query/src/Route.h|{ miss.step, miss.wanted }|{ miss.step, miss.rival }
+carry_all|direct_query/src/Route.h|if (report.missed > GetCarryMost(steps))|if (false)

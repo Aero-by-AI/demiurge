@@ -1,0 +1,16 @@
+turn|direct_query/src/FireOnce.h|x\[i + pairs\] = b \* cosine - a \* sine;|x[i + pairs] = b * cosine + a * sine;
+norm_slope|direct_query/src/FireOnce.h|key\[i\] -= raw\[i\] \* along;|;
+own_lost|direct_query/src/FireOnce.h|give\[i\] = (float)(rows.own\[at \* dim + i\] \* mine / total);|give[i] = 0;
+mean_lost|direct_query/src/FireOnce.h|(out\[i\] - mean \* give\[i\])|(out[i] + mean * give[i])
+gap_sign|direct_query/src/FireOnce.h|- rows.gates\[at \* dim + i\] \* give\[i\];|+ rows.gates[at * dim + i] * give[i];
+way_lost|direct_query/src/FireOnce.h|ways\[at\] = way \* GetSigmoid(part.shared\[s\]);|ways[at] = way;
+query_place|direct_query/src/FireOnce.h|c.rotaryDim, slots + (uint32_t)t, c.ropeTheta|c.rotaryDim, (uint32_t)t, c.ropeTheta
+past_kept|direct_query/src/FireOnce.h|	CutAttention(c, past, held);|	;
+wire_side|direct_query/src/FireOnce.h|SolveRoute(match, slots, rows, width);|;
+not_carried|direct_query/src/FireOnce.h|!Pulse::InjectCircuit(live, circuit, error))|false)
+round_lost|direct_query/src/FireOnce.h|RoundRows(push, hidden);|push[0] += 1;
+position|direct_query/src/FireOnce.h|run.position += slots;|run.position += slots + 1;
+draw_size|chat/dq_chat.cpp|DrawPushes(read, (uint32_t)seed);|;
+stays_in|chat/dq_chat.cpp|double seconds = GetSeconds() - begin - hashed;|double seconds = GetSeconds() - begin - hashed; Pulse::InjectCircuit(live, read, error);
+kindle_stays|chat/dq_chat.cpp|if (!good \|\| !WriteMemory(file, made, "fires "|Pulse::InjectCircuit(live, made, error); if (!good \|\| !WriteMemory(file, made, "fires "
+check_line|direct_query/src/Inject.h|!= HashText(text.substr(second + 1)))|== 1)
