@@ -10,40 +10,19 @@
 
 In a circuit, Remove, Reinforce and Route distort the weights while it is in, and At(Always) changes the pieces in every word.
 
-The reader, the types and the execution are those of the live section `ling_frente` of tabs.py: it is loaded from there and extended
-here, never copied. A circuit runs at compile time, like Main; what is left of it is a list of pieces with their strength, each one
-under a proof. A piece changed without a proof does not compile."""
-import difflib
-import itertools
-import math
-import re
+The parser and type checker live in pulse_base. Pulse extends them with circuits."""
 import struct
-import sys
-import types
 from collections import namedtuple
-from pathlib import Path
 
+import pulse_base as base
 from directions import write_bits
 
-TABS = Path(__file__).resolve().parents[3] / 'tabs.py'
 WEIGHT_WORDS = ('Answer', 'Protect', 'Expect', 'ExpectFewer', 'ExpectMore')
 CIRCUIT_WORDS = ('Route', 'Scale', 'Prove', 'Between', 'Keep')
 MIN_DRAWS, MAX_DRAWS = 5, 1000
 MIN_QUESTIONS, MAX_KEPT_WORDS = 4, 200
 
 
-def _load_base():
-    """the live section of tabs.py as a module of its own; tabs.py itself (the panel) is not imported"""
-    text = TABS.read_text(encoding='utf-8')
-    start = text.index('# ===== ling_frente')
-    end = text.index('\n# ===== ', start + 1)
-    module = types.ModuleType('pulse_base')
-    module.__dict__.update(difflib=difflib, itertools=itertools, math=math, re=re, sys=sys, namedtuple=namedtuple)
-    exec(compile('\n' * text.count('\n', 0, start) + text[start:end], str(TABS), 'exec'), module.__dict__)
-    return module
-
-
-base = _load_base()
 SourceError, Node = base.ErroFonte, base.No
 Piece = namedtuple('Piece', 'kind layer index')
 

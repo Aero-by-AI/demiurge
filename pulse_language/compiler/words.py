@@ -1,9 +1,9 @@
 """The words of a model, from the header of its GGUF file: texts of a program -> the numbers that the engine reads.
-The tokenizer is the one of direct_query/recall, not a copy."""
+The compiler shares the tokenizer shipped with the panel."""
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'direct_query' / 'recall'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'demiurge_kit' / 'panel'))
 from tokenizer import Tokenizer, read_keys  # noqa: E402
 
 

@@ -55,6 +55,15 @@ class Chat:
     def save(self):
         part = SAVED.with_suffix(".part"); part.write_text(json.dumps(dict(messages=self.messages, ids=self.ids, memory=self.memory, asleep=self.asleep, slept=self.slept, facts=self.facts), ensure_ascii=False), "utf-8"); part.replace(SAVED)
 
+    def save_and_finish(self):
+        try:
+            self.save()
+        except OSError as error:
+            self.messages.append(dict(role="tool", name="", args={}, wrong=True,
+                                      text=f"A conversa está em memória, mas houve um erro ao salvar: {error}"))
+        finally:
+            self.tell(state="ready")
+
     def choose(self, path):
         """The first time, the page asks where the model is. It is not part of the tool."""
         path = path.strip().strip('"')
@@ -192,6 +201,7 @@ class Chat:
     def change_memory(self, order, name, body):
         note = dict(role="tool", name="", args={}, text="", wrong=False)
         def tell(text): note["text"] = text; self.tell()
+        previous = self.messages, self.ids, self.memory, self.asleep, self.slept, self.facts
         try:
             self.messages, self.ids, self.memory = [note], [], None; self.asleep, self.slept, self.facts = None, 0, []
             if order == "/gravar": tell(f"Gravando {name}…"); self.record(name, body, tell)
@@ -202,7 +212,11 @@ class Chat:
                 self.memory = dict(name=name, **read_shape(name)); began = time.time(); self.ids = self.symbols() + (self.first if told.get("system") else []); self.fire()  # system: solved to be followed by the system turn.
                 tell(said + f"Memória {name}: o circuito entrou nos pesos, disparou uma vez e saiu em {time.time() - began:.0f} s. Os pesos voltaram iguais. O contexto tem {len(self.ids)} posições e nenhuma palavra do texto.")
             self.save()
-        except Exception as e: self.ids, self.memory = [], None; note["wrong"] = True; tell(f"Não deu certo: {e}"); self.restart()
+        except Exception as e:
+            self.messages, self.ids, self.memory, self.asleep, self.slept, self.facts = previous
+            note.update(wrong=True, text=f"Não deu certo: {e}")
+            self.messages.append(note)
+            self.restart()
         finally: self.tell(state="ready")
 
     def rest(self, wake):
@@ -221,7 +235,7 @@ class Chat:
             self.demand("eject"); self.memory = self.asleep; self.ids = self.symbols(); began = time.time(); self.fire(); self.asleep = None; self.slept = len(self.messages)
             note["text"] = f"Acordou. O circuito entrou nos pesos, disparou uma vez e saiu em {time.time() - began:.0f} s. O contexto dela tem {len(self.ids)} posições; o texto da conversa acima não está nele."
         except Exception as e: self.asleep = self.asleep or self.memory; self.memory, self.ids = None, []; note.update(wrong=True, text=f"Não acordou: {e}. O circuito continua guardado."); self.restart()
-        self.save(); self.tell(state="ready")
+        self.save_and_finish()
 
     def demand(self, text):
         got = self.order(text)
@@ -232,6 +246,7 @@ class Chat:
         began = time.time(); talk = self.messages[self.slept:]; used = len(self.ids); note = dict(role="tool", name="", args={}, text="", wrong=False); self.messages.append(note)
         def tell(text): note["text"] = text; self.tell()
         try:
+            (MEMORIES / "sono").mkdir(parents=True, exist_ok=True)
             import make_probes, dream
             if not hasattr(self, "cutter"): tell("Indo dormir…"); self.cutter = make_probes.Cutter(self.model)
             C = self.cutter; turn = lambda q: C.encode(make_probes.turn(q)); text = lambda ids: C.decode([i for i in ids if i != self.end]).strip()
@@ -258,12 +273,12 @@ class Chat:
                 for w, q in enumerate(f["asks"]): self.demand(dream.probe(C, "check" if i % 4 == 3 and w == 2 else "fit", w, q, f["answer"]))
             for q, made in own: self.demand(dream.probe(C, "fit", 3, q, made))
             tell("Dormindo, passo 3 de 3: calculando os apertos e solturas dos pesos.")
-            folder = MEMORIES / "sono"; folder.mkdir(exist_ok=True); name = f"sono/{time.strftime('%m%d-%H%M%S')}"; got = self.demand(f"kindle memory/{name}.fire slots=32")
+            name = f"sono/{time.strftime('%m%d-%H%M%S')}"; got = self.demand(f"kindle memory/{name}.fire slots=32")
             (MEMORIES / f"{name}.json").write_text(json.dumps(dict(messages=self.messages[:-1], ids=self.ids, memory=self.memory, facts=facts), ensure_ascii=False), "utf-8")  # To go back; never read when she wakes.
             self.demand("eject"); self.asleep, self.memory, self.ids, self.facts = dict(name=name, slots=32, symbol=32), None, [], facts
             tell(f"Dormiu. A conversa ({used} posições) virou um circuito de {got['bytes'] / 1e6:.1f} MB, em {time.time() - began:.0f} s. O contexto está vazio. Pode desligar; ela lembra ao acordar.")
         except Exception as e: note.update(wrong=True, text=f"Não dormiu: {e}. A conversa continua como estava."); self.restart()
-        self.save(); self.tell(state="ready")
+        self.save_and_finish()
 
     def write_all(self, ids, most):
         made = []; self.engine.stdin.write(f"ask {most} {self.end} {' '.join(map(str, ids))}\n"); self.engine.stdin.flush()
@@ -276,6 +291,7 @@ class Chat:
 
     def record(self, name, body, tell):
         """The model writes questions about the text; the change of the weights that answers them without the text is the memory."""
+        MEMORIES.mkdir(parents=True, exist_ok=True)
         import make_probes, talks, questions
         if not hasattr(self, "cutter"): self.cutter = make_probes.Cutter(self.model)
         C = self.cutter; t = (name, "pt", body, []); tell("Gravando, passo 1 de 3: ela escreve perguntas sobre o texto. Leva 1 a 3 minutos.")
@@ -311,7 +327,8 @@ class Chat:
         self.tell(); threading.Thread(target=self.answer, args=(ids,), daemon=True).start()
 
     def answer(self, ids):
-        self.write(ids, self.ids); self.save(); self.tell(state="ready")
+        self.write(ids, self.ids)
+        self.save_and_finish()
 
     def write(self, ids, kept):
         """One answer of the model to `ids`, into the last message. False when it failed: the conversation goes back to `kept`."""

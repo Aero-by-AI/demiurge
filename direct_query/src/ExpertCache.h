@@ -37,7 +37,7 @@ struct ExpertCache
 	std::vector<CachedExpert> entries;
 	std::vector<int32_t> place; // [layers * experts] its entry, or -1.
 	std::deque<std::pair<int32_t, int>> tasks; // Entry and piece, the urgent ones in front.
-	double life = 64;     // Tokens in which a use loses half its worth.
+	double life = 16;     // Tokens in which a use loses half its worth. 64 kept old experts too long in a long talk.
 	uint32_t guesses = 0; // Experts of each layer ahead to read before its router speaks.
 	uint32_t ahead = 1;   // Layers ahead.
 	float learn = 0;      // Share of the error of the last token that corrects the next guess. 0: no correction.
