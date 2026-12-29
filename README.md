@@ -29,7 +29,7 @@ It is not only an engine that answers. Every piece of the model has an address a
 | Demiurge, processor and SSD, 16 threads | 130 (3,017 tokens), 76 (1,018 tokens) | about 24; 28 to 29 with the model's own next-token guesser (MTP) |
 | gufo, graphics card | about 1,630 | 52 to 66 |
 
-Decode is with the weights already in memory. On an Intel notebook with 7.6 GB of memory: 7.5 in the chat. If the model fits on your graphics card, gufo is faster; Demiurge is for when it does not fit, and for looking inside.
+Decode is with the weights already in memory. On an Intel notebook with 16 GB of memory, running inside WSL, which gives it 7.6 GB: 7.5 in the chat. If the model fits on your graphics card, gufo is faster; Demiurge is for when it does not fit, and for looking inside.
 
 **Fidelity.** "The reference" in this page is the CPU reference code of gufo 0.42, reading the same GGUF.
 
@@ -90,7 +90,7 @@ So the lock was not a missing fact, and opening it did not need a big change. It
 
 ## What it is for
 
-- **To run a 35B model on a computer that can not hold it.** No graphics card and little memory: the weights stay on the SSD and only what each word needs is read. It ran with 1 GB of memory, and on a notebook with 7.6 GB.
+- **To run a 35B model on a computer that can not hold it.** No graphics card and little memory: the weights stay on the SSD and only what each word needs is read. It ran with a limit of 1 GB of memory, and on a 16 GB notebook inside WSL, which gives it 7.6 GB.
 - **To see inside an answer.** Ask which heads and experts chose a word, take them out and see if the answer changes, against pieces drawn at random.
 - **To change the model while it runs.** Switch a piece off, change its strength, apply an edit or a circuit, and take it out again. The file of the model is never written, and a hash proves the weights came back.
 - **To study memory.** How long each head really holds a word, which heads carry an old conversation, and how to put a conversation in the weights instead of in the context.
@@ -214,7 +214,7 @@ Qwen4 35B in Q8_0, on the processor and the SSD of a Ryzen AI Max (16 threads), 
 | The same text asked again, with the reading kept | 23.9 s | **0.28 s** |
 | Going on with that conversation (57 tokens more) | 21.6 s | 1.55 s |
 | The kept reading on the SSD (3,017 tokens) | 420 MB | 151 MB, same time to come back |
-| Intel i5-13450HX notebook, 7.6 GB, no AVX-512 | 0.15 words/s | 4.4 words/s; 7.5 tokens/s in the chat |
+| Intel i5-13450HX notebook, 16 GB, 7.6 GB of it for WSL, no AVX-512 | 0.15 words/s | 4.4 words/s; 7.5 tokens/s in the chat |
 
 - Guess and check in 8 languages it was never fitted on: 1.09x to 1.36x. Ceiling with these guesses, knowing the future: 1.59x.
 - Memory: a text of 1,019 tokens takes 13.4 s with 24 GB and 28.9 s with **1 GB**.
