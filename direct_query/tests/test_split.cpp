@@ -103,6 +103,22 @@ int main(int argc, char** argv)
 			break;
 	}
 	CloseSplit();
+	for (long place : { 7l, 16l }) // Another version, another model: refused, though every weight is right.
+	{
+		FILE* file = fopen((name + ".base").c_str(), "r+b");
+		fseek(file, place, SEEK_SET);
+		int old = fgetc(file);
+		for (int way = 0; way < 2; way++)
+		{
+			fseek(file, place, SEEK_SET);
+			fputc(way ? old : old ^ 1, file);
+			fflush(file);
+			std::string why;
+			if (!way && (OpenSplit(model, name, 0, why) || why.find("again") == std::string::npos))
+				return printf("the cut of another %s was taken\n", place == 7 ? "version" : "model"), 1;
+		}
+		fclose(file);
+	}
 	printf("SPLIT%s\t%s\t%s\texperts joined %llu, WRONG %llu\tscores %llu, DIFFERENT %llu\tpieces read in the run %llu\n", control ? " control" : "", argv[1], argv[3],
 		(unsigned long long)joined, (unsigned long long)wrong, (unsigned long long)whole.size(), (unsigned long long)different, (unsigned long long)pieces);
 	if (wrong || !pieces)

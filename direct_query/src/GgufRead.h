@@ -317,11 +317,15 @@ inline bool ReadShardHeader(GgufFile& file, uint32_t shard, std::unordered_map<s
 	{
 		GgufTensor& tensor = file.tensors[i];
 		uint64_t cols = tensor.dims.empty() ? 1 : tensor.dims[0];
-		tensor.bytes = GetRowBytes(tensor.type, cols);
-		for (size_t d = 1; d < tensor.dims.size(); d++)
+		bool fits = cols / 8 <= mapped.size && tensor.fileOffset <= mapped.size; // Before the sums, which would go around.
+		tensor.bytes = fits ? GetRowBytes(tensor.type, cols) : 0;
+		for (size_t d = 1; fits && d < tensor.dims.size(); d++)
+		{
+			fits = tensor.dims[d] == 0 || tensor.bytes <= mapped.size / tensor.dims[d];
 			tensor.bytes *= tensor.dims[d];
+		}
 		tensor.fileOffset += payload;
-		if (tensor.fileOffset > mapped.size || tensor.bytes > mapped.size - tensor.fileOffset)
+		if (!fits || tensor.fileOffset > mapped.size || tensor.bytes > mapped.size - tensor.fileOffset)
 		{
 			error = "tensor " + tensor.name + " runs past the end of " + mapped.path;
 			return false;

@@ -22,7 +22,7 @@ struct Forget
 };
 
 // Floats in order as integers in order.
-inline int64_t GetPlace(float value)
+inline int64_t GetOrdered(float value)
 {
 	int32_t bits = std::bit_cast<int32_t>(value);
 	return bits < 0 ? -(int64_t)(bits & 0x7fffffff) : bits;
@@ -36,7 +36,7 @@ inline Forget CompareMemory(const float* a, const float* b, uint32_t dim)
 		uint64_t most = 0;
 		for (uint32_t i = 0; i < dim; i++)
 		{
-			int64_t step = GetPlace(a[j * dim + i]) - GetPlace(b[j * dim + i]);
+			int64_t step = GetOrdered(a[j * dim + i]) - GetOrdered(b[j * dim + i]);
 			uint64_t folded = step < 0 ? (uint64_t)(-step) * 2 - 1 : (uint64_t)step * 2;
 			most = std::max(most, folded);
 			out.different += step != 0;

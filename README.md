@@ -34,7 +34,7 @@ Underneath is an inference engine in C++, written from zero for the Qwen4 35B, w
 > Qwen4 engine by Peasant Smith / Project Maya - https://github.com/mw00/project-maya
 > (for the parts in `direct_query/src/maya` and what `direct_query/ORIGEM-MAYA.md` lists)
 
-[Connect your agent](#connect-your-agent) · [At a glance](#at-a-glance) · [Circuits](#circuits-memory-in-the-weights) · [What it is for](#what-it-is-for) · [Beside gufo and llama.cpp](#beside-gufo-and-llamacpp) · [Against llama.cpp](#against-llamacpp) · [How to use](#how-to-use) · [What it does](#what-it-does) · [Numbers](#numbers) · [How it works](#how-it-works) · [The chat commands](#the-chat-commands) · [The tools](#the-tools) · [Where it stands](#where-it-stands) · [What was tried and did not pass](#what-was-tried-and-did-not-pass) · [Folders](#folders)
+[Connect your agent](#connect-your-agent) · [At a glance](#at-a-glance) · [Circuits](#circuits-memory-in-the-weights) · [What it is for](#what-it-is-for) · [Beside gufo and llama.cpp](#beside-gufo-and-llamacpp) · [Four agents at once](#four-agents-at-once-with-gufo-inside) · [Against llama.cpp](#against-llamacpp) · [How to use](#how-to-use) · [What it does](#what-it-does) · [Numbers](#numbers) · [How it works](#how-it-works) · [The chat commands](#the-chat-commands) · [The tools](#the-tools) · [Where it stands](#where-it-stands) · [What was tried and did not pass](#what-was-tried-and-did-not-pass) · [Folders](#folders)
 
 ## Connect your agent
 
@@ -165,14 +165,67 @@ It is a research engine for one family of models (see [Where it stands](#where-i
 
 ## Beside gufo and llama.cpp
 
-Demiurge has three roles: **debug** the engine and the model it is attached to, **speed up** that engine, and run by itself from the disk as an auxiliary engine. What exists of each today:
+Demiurge has four roles: **debug** the engine and the model it is attached to, **speed up** that engine, **hold** it inside and direct several agents, and run by itself from the disk as an auxiliary engine. What exists of each today:
 
 | Role | What exists | State |
 |---|---|---|
 | **Debug, as the exact reference** | `direct_query/oracle` builds the scalar steps of gufo and compares them with ours value by value; `dq_compare` gives the answer with and without an edit, from the disk, to check what the engine on the card did. | Runs on the real Qwen4. |
 | **Debug, with a tape** | `synthetic_debugger/` (`dq_debug`): records the state of every word in every layer, goes back to any word, changes a memory, a head, an expert or a state there, writes on, stops when the chosen word changes, and shows where the two paths part. | Passed on the small models (0 bits different, 18 of 18 planted errors seen). Not run on the Qwen4 yet. |
 | **Speed up gufo** | `gufo/patch_engine.py`: the guess-and-check rule of Demiurge inside gufo 0.42, on the graphics card, turned on by `GUFO_DEMIURGE=1`. | Real Qwen4, 24 questions: the same answer in 24 of 24, +3.8% words per second (2.1% to 5.4%). |
+| **Hold gufo inside** | `agents/` and `direct_query/plugins`: up to four agents in gufo 0.42, on the card, with Demiurge acting between two passes. | Runs on the real Qwen4. See [Four agents at once](#four-agents-at-once-with-gufo-inside). |
 | **Attached to the running process** | The attach to a gufo or llama.cpp server that is already running, reading and editing its weights in memory, is done today by [live-weights](https://github.com/Aero-by-AI/live-weights). With llama.cpp the cycle original -> edit -> restore closed on the processor with a small model. | Demiurge does not attach by itself yet: that link is the next step. |
+
+## Four agents at once, with gufo inside
+
+Demiurge can hold another engine inside it. The engine on the card does the sums; Demiurge keeps the conversations, says who writes in each pass and acts between two passes. The first engine is gufo 0.42.
+
+<p align="center"><img src="docs/agents-together.svg" alt="Four agents on the same subject: gufo by itself, one agent after the other, makes 67 tokens per second; Demiurge with gufo inside, the four at the same time, makes 105, 1.6 times as much. gufo with four sessions of its own makes 104." width="100%"></p>
+
+That is not a faster engine: gufo with four sessions of its own makes the same (104 against 105). What Demiurge adds is what happens **between two words**, with the four agents open:
+
+- **What one agent finds, the others know.** A fourth agent, the judge, reads something and writes a short note. The note is read aside, and what it leaves in the attention goes into the three that are writing. No one types it in their conversations and no answer starts again.
+- **A weight changes in the middle of the answers.** All four stop between the same two passes, the weight is changed, and they go on from the same word with the new one. Undone, the next answers were the ones of before, letter by letter. The change itself is made by [live-weights](https://github.com/Aero-by-AI/live-weights), in the memory of the engine.
+
+<p align="center"><img src="docs/agents-note.svg" alt="The judge writes a note; Demiurge reads it aside and puts it in the attention of three agents that are writing about something else, in 0.14 seconds. Asked later: 9 of 9 right with the note, 0 of 9 with the note of another talk, 0 of 9 with no note." width="100%"></p>
+
+| Measured on the real Qwen4, 30/12/2026 | Result |
+|---|---|
+| Same subject, four agents, tokens per second | gufo in a queue 67.2, gufo with four sessions 104.1, Demiurge with gufo **104.8** |
+| Four different subjects | 77.4, 116.3 and 115.9 |
+| Answers of the four ways compared | 60 of 60 the same |
+| Three notes written by the judge while the others wrote | 9 of 9 questions right; with the notes swapped, 0 of 9 |
+| One note given to three agents at once, through the server | 9 of 9 (3 questions to each of 3 agents), and 9 of 9 again with the code of this repository |
+| Making a note ready, and putting it in one agent | 0.12 to 0.46 s, and 0.13 to 0.15 s |
+| One tensor of layer 20 halved in the middle of 4 answers, twice | the 8 the same until then, the 8 different after |
+
+What it does not show:
+
+- **The trial of the note is small:** three short talks, nine questions, one round. A long conversation and several notes in one agent were not tested.
+- **Here the judge summarises.** Whether it can tell right from wrong was not measured.
+- **The note takes room:** as many positions of the context as it has tokens. And the agent may say where it came from: some answers speak of "the note" or of a text in brackets.
+- **Temperature 0 only**, no scores of each word yet, and one model.
+
+### How to run it
+
+You need an AMD card that gufo supports, with room for the model (about 40 GB), and gufo 0.42 compiling on your machine with ROCm.
+
+```sh
+sh gufo/build_plugin.sh /path/gufo -C profile.cmake     # your cmake options for gufo; gives libdemiurge_gufo.so
+cd direct_query
+g++ -std=c++20 -O2 -ffp-contract=off -DDQ_FAST_MATVEC -fopenmp -mavx2 -mfma -mf16c \
+    -mavx512f -mavx512bw -mavx512dq -mavx512vl -mavx512vnni tools/dq_crew.cpp -o ../agents/dq_crew -ldl
+cd ../agents && pip install jinja2
+MODEL=/path/MODEL.gguf PLUGIN=/path/libdemiurge_gufo.so PLUGIN_EXTRA=mtp=/path/MTP.gguf,agents=4 python3 server_crew.py
+```
+
+It speaks the format of OpenAI at `http://127.0.0.1:8214/v1`, for this computer only. Give each agent a name, and hand a note to whoever is writing:
+
+```sh
+curl http://127.0.0.1:8214/v1/chat/completions -d '{"agent": "one", "temperature": 0, "reasoning_effort": "none", "messages": [{"role": "user", "content": "Write a story about a lighthouse."}]}'
+curl http://127.0.0.1:8214/note -d '{"text": "The substitute teacher is Ms. Marlene.", "from": "judge"}'
+```
+
+`GET /agents` says who is writing. `/hold` stops everyone between two passes and `/resume` goes on: that is the moment to change a weight. The first lines of `agents/server_crew.py` have every route, and those of `direct_query/tools/dq_crew.cpp` every order of the engine underneath. `src/Plugin.h` is the contract for another engine.
 
 ## Against llama.cpp
 
@@ -206,7 +259,7 @@ What this says and what it does not:
 
 ## How to use
 
-**What you need:** a 64-bit Linux (WSL works), a processor with AVX2 (AVX-512 or AVX-VNNI is faster), g++ with C++20, Python 3, and the model in GGUF: `Qwen4-35B-A3B` in `Q8_0` (one file or the split set; point at the first file). An SSD matters more than the processor. There is no library to install.
+**What you need:** a 64-bit Linux (WSL works), a processor with AVX2 (AVX-512 or AVX-VNNI is faster), g++ with C++20, Python 3, and the model in GGUF: `Qwen4-35B-A3B` in `Q8_0` (one file or the split set; point at the first file). An SSD matters more than the processor. There is no library to install for the engine and the panel; the tests need `numpy`, and the server of the four agents `jinja2`.
 
 Clone the whole repository: the folders stay side by side, because each includes files of the others.
 
@@ -227,7 +280,7 @@ Open the page and give the path of the `.gguf`: it is asked the first time. Then
 
 Settings by environment: `CONTEXT=65536` (tokens of the conversation; 32,768 if not set), `BIND=0.0.0.0 HOSTS="name"` to serve other computers, `ENGINE=/path/demiurge` to choose the engine yourself. `sh start.sh 8300` changes the port.
 
-There are engines already compiled in `demiurge_kit/engine` (Linux, x86-64). To try them without compiling: `chmod +x demiurge_kit/engine/*/demiurge`, with `libgomp` installed. They were only tested with the C library they were built with: if one does not start, run `build.sh`.
+There are engines already compiled in `demiurge_kit/engine` (Linux, x86-64), made on Ubuntu 24.04. To try them without compiling: `chmod +x demiurge_kit/engine/*/demiurge`, with `libgomp` installed (`apt install libgomp1`). They need a C library of 2.38 or later (Ubuntu 24.04, Fedora 39, Debian 13); in an older system run `build.sh`, which also puts the C library beside each engine.
 
 ### 2. The engine alone
 
@@ -255,7 +308,7 @@ g++ -std=c++20 -O3 -ffp-contract=off -DDQ_FAST_MATVEC -fopenmp -mavx2 -mfma -mf1
     -mavx512f -mavx512bw -mavx512dq -mavx512vl -mavx512vnni tools/dq_predict.cpp -o dq_predict
 ```
 
-On Intel, `-mavxvnni` in the place of the five AVX-512 options (or none of them, for plain AVX2). `-ffp-contract=off` is not optional: without it the bits change.
+On Intel, `-mavxvnni` in the place of the five AVX-512 options. With none of them it is plain AVX2: use that also on a processor that has AVX-512 but not VNNI. `-ffp-contract=off` is not optional: without it the bits change.
 
 ```sh
 ./dq_predict MODEL.gguf tokens.txt --generate 40                       # answers from the disk
@@ -264,11 +317,17 @@ On Intel, `-mavxvnni` in the place of the five AVX-512 options (or none of them,
 ./dq_predict MODEL.gguf tokens.txt --generate 40 --check               # proves every word against the plain order, one token at a time
 ```
 
-`MTP.gguf` is the next-token guesser of the model (`mtp-Qwen4-35B-A3B-Q8_0.gguf`). On an Intel computer with little memory use `tools/run_intel.sh`: without it the same engine is 2 to 4 times slower. The first lines of each tool say its options; the list is in [The tools](#the-tools).
+`MTP.gguf` is the next-token guesser of the model (`mtp-Qwen4-35B-A3B-Q8_0.gguf`). On an Intel computer with little memory use `tools/run_intel.sh` (compile `dq_predict` into `direct_query/b_vnni`, and run it as root: it changes the read-ahead of the disk and puts it back): without it the same engine is 2 to 4 times slower. The first lines of each tool say its options; the list is in [The tools](#the-tools).
 
 ### 4. The tests
 
-They run on models of a few megabytes with drawn weights, made by `direct_query/tools/make_tiny.py`, and take seconds: `direct_query/tests/`, `answer_trace/tests/`, `pulse_language/tests/`.
+They run on models of a few megabytes with drawn weights, so they need neither the model nor a card. One command makes the models, compiles every program and runs them all, in some minutes (g++ 12 or later, and Python with numpy: `pip install numpy`):
+
+```sh
+bash run_tests.sh
+```
+
+By hand: `python3 direct_query/tools/make_tiny.py FOLDER` makes the models, and the first lines of each test say what to give it. Four programs are left out because they need more than this repository has: `test_bind`, `test_ops`, `test_step` and `dq_inspect` compare with gufo, so they want the sources of [gufo](https://github.com/gufo-org/gufo) 0.42 in `direct_query/gufo_ref` (then `direct_query/tools/build_linux.sh`). `test_device` and `test_fast_device` want an AMD card and ROCm.
 
 ## What it does
 
@@ -355,7 +414,7 @@ Qwen4 35B in Q8_0, on the processor and the SSD of a Ryzen AI Max (16 threads), 
 | `kindle`, `fire` | What is held becomes a circuit that fires once; fire it on an empty engine. |
 | `sleep`, `wake` | A route that makes the model say again all it holds. |
 | `probe`, `probes`, `aside` | Questions about what is held, to solve and to check a memory. |
-| `measure`, `nudge` | How far a change moves the scores, beside the move of one last bit. |
+| `measure`, `nudge` | How far all that is in (changes, plugs, circuits without rules) moves the scores, beside the move of one last bit. |
 | `mark`, `back`, `held`, `state`, `weights` | Keep and come back to a place; hashes of the state and of the matrices. |
 
 ## The tools
@@ -374,7 +433,7 @@ Each is one program in `direct_query/tools` or `answer_trace/tools`, and prints 
 | `dq_wake`, `dq_seed`, `dq_recall`, `dq_lean` | The memory experiments: wake thread, memory written into the state, recall, leaning the weights. |
 | `dq_spread` | How far the smallest change spreads (the propagation coefficient that goes beside every KL). |
 | `dq_time`, `dq_disk`, `dq_block` | Where the time of a token goes; what the SSD gives; the cost and the proof of a block. |
-| `dq_split` | Cuts the experts in base and rest. |
+| `dq_split` | Cuts the experts in base and rest. The files only work with the model they were cut from. |
 
 ## Where it stands
 
@@ -382,7 +441,7 @@ Each is one program in `direct_query/tools` or `answer_trace/tools`, and prints 
 - **Only on small models so far:** base and rest (`Split.h`), the debugger with a tape (`synthetic_debugger/`).
 - **One family of models:** Qwen4 35B A3B in Q8_0. Other files are refused unless you pass `--any-shape`, which exists for the tiny test models.
 - **Linux only today.** The port to Windows is written (`demiurge_kit/port`) and was never compiled.
-- **No server for other programs yet** (no OpenAI-style API): it is the panel, the engine on stdin and the tools.
+- **The OpenAI-style server is only the one of the [four agents](#four-agents-at-once-with-gufo-inside)**, with gufo inside. The engine that runs from the disk has the panel, the orders on stdin and the tools.
 - **The memory is a trial.** The memory we tested in the panel remembers in part, and no final one was approved.
 - **Not proved:** that a circuit of weights corrects a wrong answer; the origin of an answer in the words of the question (the trace finds the pieces of the last word).
 - **Speed against the card:** about 28 words per second here, against 52 to 66 of gufo on the graphics card of the same machine.
@@ -404,21 +463,22 @@ Kept here so nobody tries it twice.
 
 | Folder | What it is |
 |---|---|
-| `direct_query/` | The engine: `src/`, `tests/` and the `dq_*` tools. `oracle/` compares with the reference engine (gufo), whose sources are not here. |
+| `direct_query/` | The engine: `src/`, `tests/` and the `dq_*` tools. `oracle/` compares with the reference engine, gufo 0.42, whose sources are not here (only the pieces in `direct_query_fast/tests/Gufo.h`, under its MIT License). |
 | `direct_query_fast/` | The fast products and `Wide.h` for processors without AVX-512. |
 | `answer_trace/` | The trace of an answer, its tools, its tests and its MCP server. |
 | `pulse_language/` | Pulse on the Demiurge: circuits, rules, the memory circuit and the chat. The language itself is [pulse-core](https://github.com/Aero-by-AI/pulse-core). |
 | `demiurge_kit/` | The panel, the build for AMD and Intel, the compiled engines, the port to Windows. |
 | `synthetic_debugger/` | The debugger with a tape: record, go back, change, write on. |
-| `gufo/` | The rule of Demiurge as a patch for gufo 0.42. |
-| `docs/` | The banner, the figures, and the recorded session of an agent with its log. |
+| `agents/` | The server of the four agents and its test, which needs no model. |
+| `gufo/` | The rule of Demiurge as a patch for gufo 0.42, and the script that compiles gufo as an engine inside Demiurge. |
+| `run_tests.sh` | All the tests that need no model and no card. |\n| `docs/` | The banner, the figures, and the recorded session of an agent with its log. |
 
 
 Not in this repository: the model, the personal memory and conversations of the panel, raw logs, and the sources of the reference engine.
 
 ## License
 
-[MIT](LICENSE). The parts in `direct_query/src/maya` come from Project Maya and keep their own license, `direct_query/src/maya/LICENSE`.
+[MIT](LICENSE). The parts in `direct_query/src/maya` come from Project Maya and keep their own license, `direct_query/src/maya/LICENSE`. `direct_query_fast/tests/Gufo.h` has pieces of gufo, under its own MIT License.
 
 ## Credits
 

@@ -1,5 +1,4 @@
 // A whole memory written straight into the state in a few places, by the engine, with no step of the model and no output.
-// (PLANO-FIO-DE-ACORDAR.md, part 2.)
 //
 // dq_seed MODEL.gguf OUT.jsonl [--sizes K,K,...] [--main K] [--stop ID]... [--speak WAY]... [--most N] [--any-shape] -- MEMORY.txt PROBES.txt
 //   MEMORY: "old TOKENS", then "ask FROM TOKENS", a question and the answer of who has the memory; FROM: where the answer starts to be said.

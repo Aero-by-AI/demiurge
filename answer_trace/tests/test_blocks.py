@@ -1,9 +1,10 @@
 """The trace read many words at a time against the program of before, one word at a time: every printed line equal, number by number.
-usage: test_blocks.py BUILD_DIR TINY_DIR [--planted NAME...]     BUILD_DIR has dq_old (before), dq_trace, blocks_NAME (planted). exit 1 like test_trace.py"""
+usage: test_blocks.py BUILD_DIR TINY_DIR [--planted NAME...]     BUILD_DIR has dq_old (your dq_trace of before a change), dq_trace, blocks_NAME (planted). exit 1 like test_trace.py"""
 import json, os, pathlib, subprocess, sys
 from concurrent.futures import ThreadPoolExecutor
 BUILD, TINY = pathlib.Path(sys.argv[1]).resolve(), pathlib.Path(sys.argv[2]).resolve()
 PLANTED = sys.argv[4:] if "--planted" in sys.argv else []
+if not (BUILD / "dq_old").exists(): sys.exit("no dq_old: this one compares two versions of dq_trace. Compile the older one with that name")
 NEW = {"read_seconds", "path_seconds", "trace_seconds", "block", "record_mb"}  # Times, and what only the new one prints.
 def call(program, name, *args):
     f = sorted(p for p in TINY.glob("*.gguf") if p.name.split("-")[0].split(".")[0] == name)[0]

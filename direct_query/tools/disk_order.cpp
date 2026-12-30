@@ -139,8 +139,8 @@ static double ReadMapped(int file, uint8_t* map, const std::vector<Span>& spans)
 
 int main(int argc, char** argv)
 {
-	if (argc < 5)
-		return 2;
+	if (argc < 7 || atoi(argv[3]) < 1)
+		return printf("usage: disk_order FILE TURNS READERS OFFSET OFFSET OFFSET...   where gate, up and down of each layer start\n"), 2;
 	uint32_t turns = atoi(argv[2]), readers = atoi(argv[3]);
 	int direct = open(argv[1], O_RDONLY | O_DIRECT), plain = open(argv[1], O_RDONLY);
 	struct stat info;

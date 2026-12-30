@@ -439,7 +439,7 @@ inline bool TraceAnswer(AnswerTrace& trace, const RunState& run, int32_t token, 
 	return true;
 }
 
-// The rule written in PLANO.md before the first run.
+// The rule written before the first run.
 inline double GetAllowedGap(const AnswerTrace& trace)
 {
 	return 1e-5 + 1e-6 * trace.sizes;

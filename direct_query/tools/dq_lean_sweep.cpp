@@ -1,4 +1,4 @@
-// How far, where and in which piece the weights can lean towards a talk (PLANO-INCLINAR.md, "Próxima etapa").
+// How far, where and in which piece the weights can lean towards a talk.
 //
 // dq_lean_sweep MODEL.gguf OUT.jsonl [--controls] [--any-shape] CONFIG... -- TALK.txt...
 //   CONFIG: PIECE:DOSE[:FIRST-LAST][=N]

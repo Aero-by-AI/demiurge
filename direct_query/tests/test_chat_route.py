@@ -34,7 +34,7 @@ def seal(data): # The file again, with its last 8 bytes right for what is now in
     return data[:-8] + struct.pack("<Q", h)
 
 def check_case(name, gb, folder):
-    model = sorted(T.glob(name + "*.gguf"))[0]; ids = [int(x) for x in (T / f"{name}.tokens.txt").read_text().split()]; file = folder / "a.route"; file2 = folder / "b.route"
+    model = sorted(T.glob(name + "*.gguf"))[0]; ids = [int(x) for x in (T / f"{name}.tokens.txt").read_text().split()]; ids = [x for x in ids if name != "split_ties" or x != 7]; file = folder / "a.route"; file2 = folder / "b.route"
     good = {}; notes = []; new = lambda: Engine(model, gb); refused = lambda x: x["event"] == "error"
     # 1. A lived conversation of two questions.
     L = new(); first, _, _ = L.ask(ids[:30]); L.ask(ids[:30] + first + ids[:4]); route = L.order("route"); lived = L.held(); state = L.state()
@@ -105,7 +105,7 @@ def check_case(name, gb, folder):
     return good, slept, notes
 
 def check_carried(new, folder, good, notes): # The first 30 words as they were, with the token that can never win: the file carries it, and only it.
-    ids = [int(x) for x in (T / "split_ties.full.tokens.txt").read_text().split()][:30]; good["carried_has_7"] = 7 in ids[1:]
+    ids = [int(x) for x in (T / "split_ties.tokens.txt").read_text().split()][:30]; good["carried_has_7"] = 7 in ids[1:]
     L = new(); L.ask(ids); lived = L.held(); state = L.state()
     for way in ("", " inner"):
         n = "carried" + way.replace(" ", "_"); file = folder / "k.route"; x = L.order(f"sleep {file}{segment or ' 0'}{way}")

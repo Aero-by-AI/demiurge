@@ -198,7 +198,7 @@ inline void QuantizeFloats(const float* x, size_t n, float* dst)
 	}
 }
 
-// Entrada [batch][cols]. Grupos de 64 colunas, blocos, pares ou quartetos, coluna.
+// Input [batch][cols]. Groups of 64 columns, blocks, pairs or fours, column.
 inline Columns QuantizeColumns(std::span<const float> input, size_t cols)
 {
 	if (!cols || cols % 32 || input.size() % cols)
@@ -229,7 +229,7 @@ inline Columns QuantizeColumns(std::span<const float> input, size_t cols)
 			x.scales[base / 32 + c % Width] = d;
 			for (int i = 0; i < 32; ++i)
 			{
-				// Escala FP16 nula anula o bloco mesmo se a divisão FP32 for subnormal.
+				// A scale of zero in FP16 makes the block zero, even if the FP32 division is subnormal.
 				const int v = d == 0 ? 0 : int(std::round(src[j + i] / s));
 				x.digits[base + (i / Pack * Width + c % Width) * Pack + i % Pack] = Digit(v + Bias);
 			}
@@ -257,7 +257,7 @@ inline float RecomputeOutput(const uint8_t* w, const Columns& x, size_t c)
 	return float(sum);
 }
 
-// Lê somente os 32 bytes de pesos do bloco atual.
+// Reads only the 32 bytes of weights of this block.
 inline void AccumulateBlock(double* a, const uint8_t* w, double dw, const Digit* x, const double* dx)
 {
 #ifdef FMV_VNNI
@@ -328,7 +328,7 @@ inline bool CertifyOutput(double sum, size_t n, Range w, Range x)
 	if (!std::isfinite(sum) || n > (1u << 30))
 		return false;
 	const double bound = double(n) * 16384 * double(w.peak) * x.peak;
-	// Passo de cada escala >= least / 2048. Todos os prefixos cabem em 53 bits?
+	// The step of each scale is >= least / 2048. Do all the prefixes fit in 53 bits?
 	if (bound <= double(w.least) * x.least * 0x1p31)
 		return true;
 	const double error = bound * (double(n) * 0x1p-50);
@@ -459,7 +459,7 @@ inline void RunMatVecExactBatch(const Tensor& w, size_t e, std::span<const float
 	}
 }
 
-// x[batch][cols], y[rows][batch]. Retorna o número de saídas recalculadas.
+// x[batch][cols], y[rows][batch]. Returns how many outputs were done again.
 inline size_t RunMatVec(const Tensor& w, size_t e, std::span<const float> x,
 	std::span<float> y, Mode mode = Mode::Auto, bool narrow_weights = false)
 {

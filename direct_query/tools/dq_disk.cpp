@@ -16,8 +16,8 @@ int main(int argc, char** argv)
 {
 	int file = argc > 1 ? open(argv[1], O_RDONLY | O_DIRECT) : -1;
 	struct stat info;
-	if (file < 0 || fstat(file, &info))
-		return printf("usage: dq_disk FILE\n"), 1;
+	if (file < 0 || fstat(file, &info) || info.st_size < 2 << 20)
+		return printf("usage: dq_disk FILE, of 2 MB or more\n"), 1;
 	for (uint64_t size : { 4ull << 10, 8ull << 10, 16ull << 10, 64ull << 10, 1ull << 20 })
 		for (int readers : { 16, 64, 128 })
 		{

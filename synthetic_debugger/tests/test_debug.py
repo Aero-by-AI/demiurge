@@ -1,7 +1,7 @@
 """The tape and the touches on the tiny models, then on programs with planted errors.
 
 usage: test_debug.py BUILD_DIR TINY_DIR [--whole | --planted NAME...]
-Limits: PLANO.md, written before the first run. Exit 1 when a check fails or a
+The limits were written before the first run. Exit 1 when a check fails or a
 planted error goes unseen.
 """
 import json, os, pathlib, subprocess, sys

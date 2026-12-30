@@ -228,7 +228,7 @@ inline void ReadPleConfig(ConfigReader& reader, ModelConfig& c)
 	c.pleKernel = ReadConfigUint(reader, "ple.conv_kernel");
 	c.pleEos = ReadConfigUint(reader, "ple.eos_token_id");
 	c.pleHeadDim = ReadConfigUint(reader, "embedding_length_per_layer_input");
-	if (c.pleNgram < 2 || c.pleNgram > MAX_PLE_NGRAM || c.pleHeadsPerNgram == 0 || c.pleHeadsPerNgram > MAX_PLE_HEADS / (c.pleNgram - 1) || c.pleHeadDim == 0 || c.pleKernel == 0)
+	if (c.pleNgram < 2 || c.pleNgram > MAX_PLE_NGRAM || c.pleHeadsPerNgram == 0 || c.pleHeadsPerNgram > MAX_PLE_HEADS / (c.pleNgram - 1) || c.pleHeadDim == 0 || c.pleKernel == 0 || c.pleKernel > 64)
 	{
 		FailConfig(reader, "unsupported PLE shape");
 		return;

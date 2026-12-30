@@ -4,3 +4,7 @@ Copyright (c) 2026 Josué Iñaki Pico (Aero-by-AI). MIT License: see LICENSE.
 Parts under direct_query/src/maya are copyright (c) 2026 Peasant Smith and
 keep their own license: direct_query/src/maya/LICENSE. The origin of each
 part is in direct_query/ORIGEM-MAYA.md.
+
+direct_query_fast/tests/Gufo.h has pieces of gufo 0.42, copyright (c) 2026 gufo
+contributors, MIT License: the text is in the file. The other files of gufo that
+the tests against it need are not here.

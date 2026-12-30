@@ -21,7 +21,7 @@
 #include "ExpertCache.h"
 #include "ExpertStream.h"
 #ifdef DQ_SLICES
-#include "SliceCount.h" // tools/slices_box.sh
+#include "SliceCount.h"
 #endif
 #include "FewColumns.h"
 #include "MemoryChunks.h"
@@ -828,7 +828,7 @@ inline void GuessCached(BlockWork& work, ExpertCache& cache, uint32_t layerIndex
 	}
 }
 
-// Experiment (PLANO-ROTAS-SSD.md), off unless the file is open. Per layer of each block: layer, position of
+// Experiment, off unless the file is open. Per layer of each block: layer, position of
 // the first token, count; the experts each token took, the largest share first; then, for each layer ahead,
 // the ROUTE_TOP experts its router would take with the input of this layer, the surest first. One byte each.
 inline FILE* g_routeLog = nullptr;

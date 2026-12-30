@@ -48,7 +48,7 @@ pulse.CIRCUIT_WORDS += RULE_WORDS
 
 def _single(value):
     """as the engine keeps it, in 32 bits"""
-    return struct.unpack('f', struct.pack('f', value))[0]
+    return struct.unpack('<f', struct.pack('<f', value))[0]
 
 
 def _write_signal(s):

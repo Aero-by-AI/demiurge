@@ -1,4 +1,4 @@
-// Does a new question find in the weights what other questions about the same talk wrote there? (PLANO-GRAVAR-MEMORIA.md, step 1.)
+// Does a new question find in the weights what other questions about the same talk wrote there?
 //
 // dq_recall MODEL.gguf OUT.jsonl [--memory right|empty] [--first LAYER] [--rank R] [--dose D] [--any-shape] [--dump FILE] -- TALK.txt TALK.txt...
 //   TALK: "old TOKENS", then one probe a line: "KIND FACT PHRASE FROM TOKENS". FROM: the position whose scores give the first word of the answer.

@@ -3,7 +3,7 @@
 // everything after it react. StepTouched is StepToken with the places to touch:
 // without a touch it gives the same bits.
 
-#include "Tape.h"
+#include "Pieces.h"
 
 enum TouchPlace
 {

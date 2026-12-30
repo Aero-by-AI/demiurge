@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -17,7 +18,8 @@
 #include "ModelBind.h"
 
 constexpr uint64_t SPLIT_PAGE = 4096;
-constexpr char SPLIT_MAGIC[8] = { 'D', 'Q', 'S', 'P', 'L', 'I', 'T', '1' };
+constexpr char SPLIT_MAGIC[8] = { 'D', 'Q', 'S', 'P', 'L', 'I', 'T', '2' }; // 1 did not say which model it was cut from.
+constexpr uint64_t SPLIT_HEAD = 24;    // Magic, how many tensors, key of the model. The table comes after.
 constexpr uint32_t SPLIT_Q8 = 8;       // The type of the tensors that are cut.
 constexpr uint32_t SPLIT_SAMPLES = 64; // Rows compared with the model when it opens.
 
@@ -48,6 +50,28 @@ inline SplitStore& GetSplit()
 inline uint64_t RoundPage(uint64_t bytes)
 {
 	return (bytes + SPLIT_PAGE - 1) / SPLIT_PAGE * SPLIT_PAGE;
+}
+
+// Name, size and time of each file of the model. The high bits of another model with the same shape would give wrong weights.
+inline uint64_t GetSplitKey(const Model& model)
+{
+	uint64_t key = 14695981039346656037ull;
+	auto add = [&](const void* data, size_t size)
+	{
+		for (size_t i = 0; i < size; i++)
+			key = (key ^ ((const uint8_t*)data)[i]) * 1099511628211ull;
+	};
+	for (const MappedFile& shard : model.file.shards)
+	{
+		std::error_code failed;
+		std::string name = std::filesystem::path(shard.path).filename().string();
+		uint64_t size = std::filesystem::file_size(shard.path, failed);
+		int64_t time = std::filesystem::last_write_time(shard.path, failed).time_since_epoch().count();
+		add(name.data(), name.size());
+		add(&size, 8);
+		add(&time, 8);
+	}
+	return key;
 }
 
 inline SplitTensor MeasureSplit(const WeightView& w)
@@ -167,7 +191,7 @@ inline bool WriteSplit(const Model& model, const std::string& name, std::string&
 	if (views.empty())
 		return error = "no Q8_0 experts to cut", false;
 	std::vector<SplitTensor> table;
-	uint64_t head = RoundPage(16 + views.size() * sizeof(SplitTensor)), base = head, rest = 0;
+	uint64_t head = RoundPage(SPLIT_HEAD + views.size() * sizeof(SplitTensor)), base = head, rest = 0;
 	for (const WeightView* w : views)
 	{
 		SplitTensor t = MeasureSplit(*w);
@@ -183,10 +207,11 @@ inline bool WriteSplit(const Model& model, const std::string& name, std::string&
 	if (good)
 	{
 		std::vector<uint8_t> first(head, 0);
-		uint64_t count = table.size();
+		uint64_t count = table.size(), key = GetSplitKey(model);
 		memcpy(first.data(), SPLIT_MAGIC, 8);
 		memcpy(first.data() + 8, &count, 8);
-		memcpy(first.data() + 16, table.data(), count * sizeof(SplitTensor));
+		memcpy(first.data() + 16, &key, 8);
+		memcpy(first.data() + SPLIT_HEAD, table.data(), count * sizeof(SplitTensor));
 		good = fwrite(first.data(), 1, head, files[0]) == head;
 	}
 	for (size_t i = 0; good && i < views.size(); i++)
@@ -226,16 +251,22 @@ inline bool OpenSplit(const Model& model, const std::string& name, uint64_t most
 {
 	CloseSplit();
 	SplitStore& s = GetSplit();
+	error.clear();
 	int file = open((name + ".base").c_str(), O_RDONLY | O_CLOEXEC);
 	struct stat info = {}, restInfo = {};
-	uint8_t first[16] = {};
-	uint64_t count = 0;
+	uint8_t first[SPLIT_HEAD] = {};
+	uint64_t count = 0, key = 0;
 	std::vector<const WeightView*> views = ListSplitViews(model);
-	bool good = file >= 0 && fstat(file, &info) == 0 && pread(file, first, 16, 0) == 16 && memcmp(first, SPLIT_MAGIC, 8) == 0;
-	if (good)
-		memcpy(&count, first + 8, 8);
+	bool good = file >= 0 && fstat(file, &info) == 0 && pread(file, first, SPLIT_HEAD, 0) == (ssize_t)SPLIT_HEAD && memcmp(first, SPLIT_MAGIC, 7) == 0;
+	memcpy(&count, first + 8, 8);
+	memcpy(&key, first + 16, 8);
+	if (good && first[7] != SPLIT_MAGIC[7])
+		error = name + " was made by another version of dq_split: cut the model again";
+	else if (good && key != GetSplitKey(model))
+		error = name + " was cut from another file (the name, the size or the time of the model changed): cut the model again";
+	good = good && error.empty();
 	std::vector<SplitTensor> table(views.size());
-	good = good && count == views.size() && !views.empty() && pread(file, table.data(), count * sizeof(SplitTensor), 16) == (ssize_t)(count * sizeof(SplitTensor));
+	good = good && count == views.size() && !views.empty() && pread(file, table.data(), count * sizeof(SplitTensor), SPLIT_HEAD) == (ssize_t)(count * sizeof(SplitTensor));
 	s.rest = open((name + ".rest").c_str(), O_RDONLY | O_CLOEXEC | O_DIRECT);
 	if (s.rest < 0) // Some file systems do not read around the memory of the system.
 		s.rest = open((name + ".rest").c_str(), O_RDONLY | O_CLOEXEC);
@@ -289,7 +320,7 @@ inline bool OpenSplit(const Model& model, const std::string& name, uint64_t most
 	}
 	if (file >= 0)
 		close(file);
-	// The model may have changed since: some experts all over it must come back as the file has them.
+	// Besides the key, some experts all over the model must come back as the file has them.
 	std::vector<const WeightView*> cut;
 	for (const WeightView* w : views)
 		if (s.tensors.count(w->data))

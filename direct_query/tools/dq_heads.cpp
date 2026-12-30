@@ -1,4 +1,4 @@
-// Which attention heads carry the part of a talk that the window no longer sees (PLANO-INCLINAR.md, the variant with the heads).
+// Which attention heads carry the part of a talk that the window no longer sees.
 //
 // dq_heads MODEL.gguf OUT.jsonl [--groups-only] [--whole] [--group NAME=LAYER.HEAD,LAYER.HEAD,...]... -- TALK.txt...
 //   Nothing leans. The window sees the end of the talk without its old part; the old part is given back to some heads only:

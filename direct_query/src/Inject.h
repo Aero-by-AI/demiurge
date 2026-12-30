@@ -1018,9 +1018,10 @@ inline uint64_t HashWeights(Model& model)
 	return hash;
 }
 
-// The text from an empty state, read without and with what is in: how far the scores move. nudge: instead of a circuit, one number that
+// The text from an empty state, read without and with what is in: how far the scores move. `plugged`: the pieces with another strength, for
+// the second reading. The rules of a circuit act only while an answer is written, so they are not here. nudge: instead of all that, one number that
 // the first block gives goes to the next one a float has (the propagation floor).
-inline bool MeasureLive(Pulse::Live& live, bool nudge, const std::vector<int32_t>& tokens, double& kl, double& same, std::string& error)
+inline bool MeasureLive(Pulse::Live& live, const Sockets& plugged, bool nudge, const std::vector<int32_t>& tokens, double& kl, double& same, std::string& error)
 {
 	std::vector<float> scores[2];
 	uint32_t count = (uint32_t)tokens.size(), vocab = live.model->config.vocab;
@@ -1034,6 +1035,8 @@ inline bool MeasureLive(Pulse::Live& live, bool nudge, const std::vector<int32_t
 		Pulse::RefreshLive(live);
 		RunState run;
 		StartRun(run, *live.model, STORAGE_DECODE, count + 1);
+		if (way && !nudge)
+			run.sockets = &plugged;
 		BlockWork work;
 		if (way && nudge)
 			work.blockDone = [&](uint32_t layer)

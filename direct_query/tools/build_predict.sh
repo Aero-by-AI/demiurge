@@ -1,7 +1,7 @@
 #!/bin/sh
 # Inside the container: builds the block and guess-and-check programs in build_predict/ and, with "tests", runs them on the tiny models.
 cd "$(dirname "$0")/.."
-B=build_predict; F="-std=c++20 -O3 -ffp-contract=off -mf16c -DDQ_FAST_MATVEC -fopenmp -mavx512f -mavx512bw -mavx512dq -mavx512vl -mavx512vnni -mfma -mtune=znver5 -Wall"
+B=build_predict; F="-std=c++20 -O3 -ffp-contract=off -mf16c -DDQ_FAST_MATVEC -fopenmp -mavx512f -mavx512bw -mavx512dq -mavx512vl -mavx512vnni -mfma $(for t in znver5 znver4; do g++ -mtune=$t -E -x c++ /dev/null >/dev/null 2>&1 && echo -mtune=$t && break; done) -Wall"
 mkdir -p $B
 g++ $F tests/test_block.cpp -o $B/test_block 2>$B/e1 & a=$!
 g++ $F tools/dq_predict.cpp -o $B/dq_predict 2>$B/e2 & b=$!

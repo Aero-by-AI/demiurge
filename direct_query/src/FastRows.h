@@ -6,7 +6,7 @@
 //
 // 2. The margin. The strict order adds one term after the other, and each addition is wrong by at most 2^-53 of its result. The
 //    results inside a block are never farther from zero than (|sum before + sum after| + size of the block) / 2. So the margin
-//    follows the sums the row really had, not the worst that sizes allow (the proof is in RESPOSTA-GPT-17.md).
+//    follows the sums the row really had, not the worst that sizes allow.
 //
 // The outputs whose margin crosses a rounding go to a list, and SettleBody adds those in the strict order.
 //

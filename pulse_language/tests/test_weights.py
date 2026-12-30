@@ -1,7 +1,7 @@
 """The weights that a Pulse program leaves in the engine against the count of the live-weights panel (`_ops_conta` of tabs.py), number by
 number: program -> compiled file -> engine -> matrices.
     test_weights.py run BUILD_FOLDER TINY_FOLDER     where the engine is; only the standard library
-    test_weights.py judge FOLDER                     where numpy is, over the folder that `run` left in BUILD_FOLDER/weights"""
+    test_weights.py judge FOLDER                     needs tabs.py of live-weights three folders up, which is not in this repository; where numpy is, over the folder that `run` left in BUILD_FOLDER/weights"""
 import json
 import random
 import re

@@ -30,7 +30,8 @@
 //   fire FILE [draw=SEED] [zero=1]   starts empty: circuit in, its symbols once with no output, circuit out. `held` then has only the symbols.
 //   between ID ID ...             what `fire` will always be followed by (the system turn): `kindle` solves each question after it. Alone: nothing.
 //   weights                       a hash of the matrices a circuit can change.
-//   measure ID ID ...             a text read from empty, without and with the change: how far the scores move. `nudge ID ...`: one last bit instead.
+//   measure ID ID ...             a text read from empty, without and with all that is in (change, plugs, circuits): how far the scores move.
+//                                 With a circuit that has rules it is refused. `nudge ID ...`: one last bit instead.
 //   mark, back                    keeps the place of the conversation; comes back to it, with no word read again.
 //   held                          the tokens held.
 //   state                         a hash of the whole state.
@@ -585,9 +586,11 @@ int main(int argc, char** argv)
 			double kl = 0, same = 0;
 			for (int32_t token; words >> token;)
 				tokens.push_back(token);
-			if (tokens.empty())
-				PrintError("no text");
-			else if (!MeasureLive(live, order == "nudge", tokens, kl, same, error))
+			if (tokens.empty() || std::any_of(tokens.begin(), tokens.end(), [&](int32_t t) { return t < 0 || (uint32_t)t >= model.config.vocab; }))
+				PrintError("no text, or a token that the model does not have");
+			else if (order == "measure" && !circuits.rules.all.list.empty())
+				PrintError("a circuit with rules is in: they act only while an answer is written, and `measure` writes none. Compare two answers of `ask`");
+			else if (!Pulse::PlugAnswer(circuits, sockets, (uint32_t)tokens.size() - 1, error) || !MeasureLive(live, circuits.sockets, order == "nudge", tokens, kl, same, error))
 				PrintError(error);
 			else
 				PrintLine("{\"event\":\"" + order + "\",\"kl\":" + WriteReal(kl, 6) + ",\"same\":" + WriteReal(same, 5) + ",\"tokens\":" + std::to_string(tokens.size()) + "}");
@@ -719,12 +722,12 @@ int main(int argc, char** argv)
 			collect(work, layer);
 		};
 		std::vector<int32_t> fresh(tokens.begin() + held.size(), tokens.end());
+		g_stop = false; // Before `start`: who reads it may already want to stop.
 		PrintLine("{\"event\":\"start\",\"held\":" + std::to_string(held.size()) + ",\"new\":" + std::to_string(fresh.size()) + "}");
 		PredictResult result;
 		size_t told = 0;
 		double seconds = 0;
 		const char* reason = "limit";
-		g_stop = false;
 		auto tell = [&]
 		{
 			if (told < result.tokens.size())

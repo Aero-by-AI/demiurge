@@ -1,9 +1,11 @@
 #!/bin/bash
-# On a Linux with g++: builds and tests Pulse on the tiny models. CPU only, no real model. run_box.sh [mutants [NAME]]
+# On a Linux with g++: builds and tests Pulse on the tiny models (made here if missing: python3 with numpy). CPU only, no real model.
+# run_box.sh [mutants [NAME]]     exit 1 when a test fails
 cd "$(dirname "$0")/.." || exit 2
 HERE=$PWD; B=$PWD/build; T=$PWD/../direct_query/build/tiny; export OMP_NUM_THREADS=1 PYTHONDONTWRITEBYTECODE=1
 F="-std=c++20 -O2 -ffp-contract=off -mf16c -DDQ_FAST_MATVEC -fopenmp -mavx2 -mfma -mavxvnni -Wall"
 file() { ls $T/$1*.gguf | head -1; }
+[ -e $T/fused3.tokens.txt ] || python3 ../direct_query/tools/make_tiny.py $T < /dev/null || exit 2
 turn() { while [ $(jobs -rp | wc -l) -ge 6 ]; do wait -n; done; }
 
 if [ "$1" = mutants ]; then
@@ -105,10 +107,10 @@ build() { turn; g++ $F $1 -o $B/$2 2> $B/$2.e || echo "FAIL build $2" & }
 build tests/test_proof.cpp test_proof; build tests/test_engine.cpp test_engine; build tests/test_live.cpp test_live; build tools/pulse_run.cpp pulse_run; build chat/dq_chat.cpp dq_chat; build ../answer_trace/tools/dq_knock.cpp dq_knock; wait
 grep -hE 'error|warning' $B/*.e | sort -u | head -20 | cut -c1-260
 one() { n=$1; shift; turn; (timeout 170 "$@" > $B/out/$n 2>&1 < /dev/null; echo "$? $n" >> $B/out/all) & }
-one proof $B/test_proof $B/circuits/*.circuit
+one proof $B/test_proof ../demiurge_kit/circuits/*.circuit $(ls $B/circuits/*.circuit 2>/dev/null)
 for m in fused3 split_ties allq8 no_ple; do for s in float32 decode; do one engine.$m.$s $B/test_engine $(file $m) $T/$m.tokens.txt $s; one live.$m.$s $B/test_live $(file $m) $T/$m.tokens.txt $s; done; done; wait
-# The C++ program of the page has to write the file that the page shows.
-for f in docs/*.md; do n=$(basename $f .md); python3 -c "import re, sys; t = open('$f', encoding='utf-8').read(); [open('$B/$n.' + k, 'w').write(re.search('\`\`\`' + k + r'\n(.*?)\`\`\`', t, re.S)[1]) for k in ('cpp', 'circuit')]"
+# The C++ program of each page in docs/ has to write the file that the page shows.
+for f in docs/*.md; do [ -e $f ] || continue; n=$(basename $f .md); python3 -c "import re, sys; t = open('$f', encoding='utf-8').read(); [open('$B/$n.' + k, 'w').write(re.search('\`\`\`' + k + r'\n(.*?)\`\`\`', t, re.S)[1]) for k in ('cpp', 'circuit')]"
 	one page.$n bash -c "g++ $F -Isrc $B/$n.cpp -o $B/$n.run && [ \"\$($B/$n.run)\" = \"\$(<$B/$n.circuit)\" ] && echo same file"; done
 one chat python3 tests/test_chat.py $B $T; one memory python3 tests/test_memory.py $B $T; for t in fire inject; do one memory_$t python3 ../direct_query/tests/test_chat_$t.py $B/dq_chat $T; done; one weights python3 tests/test_weights.py run $B $T; one whole_way python3 tests/test_whole_way.py $B $T; one rules_run python3 tests/test_rules_run.py $B $T; wait
 # Pieces taken by chance, all the models together: enough judged, and no more than 1 in 6 held.
@@ -116,3 +118,4 @@ cat $B/out/engine.* | python3 -c "import re, sys; n = [(int(h), int(j)) for h, j
 echo "$(grep -c '^0 ' $B/out/all) of $(wc -l < $B/out/all) passed"
 for n in $(cut -d' ' -f2 $B/out/all | sort); do echo "== $n: $(tail -1 $B/out/$n | cut -c1-200)"; done
 for n in $(grep -v '^0 ' $B/out/all | cut -d' ' -f2); do echo "-- $n"; grep -m6 -E 'FAIL|rror' $B/out/$n | cut -c1-300; done
+[ $(grep -vc '^0 ' $B/out/all) = 0 ]

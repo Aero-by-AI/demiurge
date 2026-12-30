@@ -1,5 +1,4 @@
 // A synthetic device: one symbol makes the model say a whole memory by itself, with one matrix changed; then the change leaves.
-// (PLANO-FIO-DE-ACORDAR.md.)
 //
 // dq_wake MODEL.gguf OUT.jsonl --symbol ID --end ID [--other ID] [--margin M] [--ridge R] [--stop ID]... [--solve-only] [--any-shape] -- TALK...
 //   TALK: "old TOKENS", the memory; then "ask TOKENS", one question a line, in the form it is asked after the memory.

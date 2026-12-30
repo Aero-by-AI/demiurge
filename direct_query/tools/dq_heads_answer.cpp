@@ -1,4 +1,4 @@
-// Written answers when only some attention heads see the old part of a talk (PLANO-MEMORIA-DAS-CABECAS.md, step 0b).
+// Written answers when only some attention heads see the old part of a talk.
 //
 // dq_heads_answer MODEL.gguf OUT.jsonl [--generate N] [--stop ID]... [--memory right|empty|both] [--check] [--group NAME=LAYER.HEAD,...]... -- TALK.txt...
 //   TALK: line 1, the tokens of the old part; line 2, the tokens of the new question. Other lines are not read.

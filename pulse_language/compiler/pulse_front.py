@@ -252,7 +252,7 @@ class Runner(base._Execucao):
         if not pieces:
             self.falha(no.args[0], 'this Group is empty')
         try:
-            strength = struct.unpack('f', struct.pack('f', strength))[0]  # what the engine will use
+            strength = struct.unpack('<f', struct.pack('<f', strength))[0]  # what the engine will use
         except OverflowError:
             self.falha(no.args[1], 'this strength is too big')
         if strength == 1:
@@ -367,7 +367,7 @@ def write_circuits(plan, words=None, directions=None):
                 sides = [directions.mix(x, o['camada']) for x in (o.get('to'), o['conceito']) if x]
             except ValueError as e:
                 raise SourceError(o['linha'], 1, str(e))
-            lines.append(f"{'route' if len(sides) > 1 else 'remove'} {o['camada']} all {struct.unpack('f', struct.pack('f', o['forca']))[0]:.9g} 1 {' '.join(map(write_bits, sides))}")
+            lines.append(f"{'route' if len(sides) > 1 else 'remove'} {o['camada']} all {struct.unpack('<f', struct.pack('<f', o['forca']))[0]:.9g} 1 {' '.join(map(write_bits, sides))}")
         for proof in c['proofs']:
             lines.append(f"prove {proof['name']} {proof['draws']}")
             for p, strength in proof['actions']:

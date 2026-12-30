@@ -128,8 +128,13 @@ def one(model):
         got = chat.ask(first)
         check(seen['event'] == 'plugs' and got == late.ask(first), f'the last word: {told} {seen}')
         check(told.get('circuits', [{}])[0].get('last_word') == 2, f'the last word: {told}')
+        text = 'measure ' + ' '.join(map(str, first))
+        here, there = chat.order(text), late.order(text)
+        check(here == there and here['kl'] > 0, f'measure with the last word: {here} {there}')
         late.close()
         chat.order('unpulse L')
+        here = chat.order(text)
+        check(here['kl'] == 0 and here['same'] == 1, f'measure with nothing in: {here}')
 
         # With the plugs of the chat, which stay in their own list.
         chat.order('plug shared 0 -2')
@@ -138,8 +143,11 @@ def one(model):
         fresh.order('plug shared 0 -2')
         fresh.order('plug shared 1 -2')
         check(chat.ask(first) == fresh.ask(first), 'a circuit and a plug together')
+        here, there = chat.order(text), fresh.order(text)
+        check(here == there and here['kl'] > 0, f'measure with a circuit and a plug: {here} {there}')
         check(chat.order('unpulse')['circuits'] == [] and chat.order('plugs')['plugs'] == ['shared 0 -2'], 'the plug left with the circuit')
         check(chat.ask(first) == alone, 'the plug alone')
+        check(0 < chat.order(text)['kl'] != here['kl'], 'measure with the plug alone')
         chat.order('unplug')
 
         # Two at once, out in the other order; what is refused leaves nothing.
@@ -147,6 +155,7 @@ def one(model):
         chat.order(f"pulse {folder / 'push'}.circuit")
         check(chat.order(f"pulse {folder / 'push'}.circuit")['event'] == 'error', 'twice the same')
         check([c['name'] for c in chat.order('circuits')['circuits']] == ['C0', 'C4'], 'two circuits')
+        check(chat.order(text)['event'] == 'error', 'measure does not know the rules, and has to say so')
         chat.order('unpulse C0')
         check(chat.ask(first) == step_by_step('push', first)['in'], 'the one that stayed')
         check(chat.order('unpulse C0')['event'] == 'error' and chat.order('unpulse C4')['circuits'] == [], 'out')

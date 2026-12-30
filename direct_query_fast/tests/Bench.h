@@ -54,7 +54,7 @@ static std::vector<uint8_t> MakeWeights(Shape s)
 {
 	const oracle::TensorRef ref{nullptr, s.original, s.cols, s.rows, s.experts};
 	std::vector<uint8_t> bytes(1 + s.experts * s.rows * ref.RowBytes());
-	// Desalinhado inclusive para o FP16.
+	// Out of line even for FP16.
 	auto* p = bytes.data() + 1;
 	const size_t n = s.experts * s.rows * s.cols;
 	if (s.type == Type::Q8_0)
@@ -180,7 +180,7 @@ static void CheckEdges()
 	x[31] = 127 * x[0];
 	x[32] = x[33] = 32768;
 	x[63] = 127 * x[32];
-	// Blocos dão 2^-48. A soma original perde esse termo antes do cancelamento.
+	// The blocks give 2^-48. The original sum loses that term before the rest cancels.
 	CheckCase(s, data, x, "cancel", 1);
 
 	blocks[0].d = blocks[1].d = 0x3c00;
@@ -239,7 +239,7 @@ static void MeasureRate(Shape s, size_t b, int threads)
 		elapsed = std::chrono::duration<double>(Clock::now() - t).count();
 	}
 	while (elapsed < 3);
-	std::printf("%zux%zu B=%zu threads=%d prep_ms=%.3f passes=%zu retries=%zu %.4e produtos/s sample=%g\n",
+	std::printf("%zux%zu B=%zu threads=%d prep_ms=%.3f passes=%zu retries=%zu %.4e products/s sample=%g\n",
 		s.rows, s.cols, b, threads, prep * 1000, passes, retries, double(s.rows) * s.cols * b * passes / elapsed, out[0]);
 	std::fflush(stdout);
 }

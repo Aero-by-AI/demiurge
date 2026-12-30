@@ -88,6 +88,8 @@ int main(int argc, char** argv)
 	for (int32_t t; (int)tokens.size() < count && file >> t;)
 		tokens.push_back(t);
 	count = (int)tokens.size();
+	if (count < 2)
+		return printf("dq_block needs two tokens or more\n"), 2;
 	g_fastMatVec = true;
 	RunState run;
 	StartRun(run, model, STORAGE_DECODE, (uint32_t)count);

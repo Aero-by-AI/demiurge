@@ -2,12 +2,12 @@
 // Guess and check. A cheap guesser proposes the next tokens; the main model runs the known
 // token and the guesses in one block; the guesses it agrees with are kept, and the first
 // disagreement gives its own token. The answer is the one of the main model alone, token by
-// token (token_theorem/TEOREMA.md, theorem 1): the guesser only decides how fast it comes.
+// token: the guesser only decides how fast it comes.
 //
 // How many guesses: one more pays while the chance that the whole line up to it is right
-// stays above (cost of one more guess) / (time per token) (theorem 3). That ratio comes from
+// stays above (cost of one more guess) / (time per token). That ratio comes from
 // the bytes each one reads, so the limits below hold with the machine calm, busy, or waiting
-// for the disk: within 1% of the best rule in the three (tools/predict_policy.py).
+// for the disk: within 1% of the best rule in the three.
 
 #include <chrono>
 #include <cstdint>
@@ -143,7 +143,7 @@ inline int32_t FindBest(const float* scores, size_t count)
 
 // How often the guesser is right when it claims a chance: it claims too much, and more so when
 // it goes on from its own guess. Logistic fit over the 6 guesses at every position of 6 answers
-// of 100 tokens (tools/predict_law.py), checked each time on the answer left out.
+// of 100 tokens, checked each time on the answer left out.
 // `shift` is what the answer itself has taught so far.
 inline double GetRealChance(float claimed, bool first, double shift = 0)
 {
@@ -153,7 +153,7 @@ inline double GetRealChance(float claimed, bool first, double shift = 0)
 
 // The law is right on average, and each text is a little easier or harder to guess than that. Every
 // guess that shows right or wrong moves the shift, less and less. It starts at 0 with the weight of a
-// spread of 0.5 between texts (judged with these numbers frozen on 49 texts, METODO-EQUACAO-PREVISAO.md).
+// spread of 0.5 between texts (judged with these numbers frozen on 49 texts).
 struct AnswerShift
 {
 	double value = 0;
