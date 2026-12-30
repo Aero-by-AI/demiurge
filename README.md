@@ -108,6 +108,9 @@ A **memory circuit** keeps the conversation another way. When the model goes to 
 - **The memory is of that conversation.** The circuit of another conversation answered none, and the model described the other conversation.
 - **It is small.** 6.55 MB as text, 1.11 MB packed with no loss; the size does not grow with the conversation.
 - **It survives a shutdown.** Sleep, switch the service off, switch it on, wake: it remembered, and again after a second sleep with a new fact, a changed fact and an old one (3 of 3).
+- **Two memories in one conversation.** Choose a second one and it is added after what was said: nothing is erased and nothing is read again. With short memories of 5 invented facts each, two together answered 9 of 10, and 10 of 10 with talk between them. Four fell to 12 and 15 of 20, with facts given to the wrong person, so the panel stops at two.
+- **One memory holds about 10 facts.** With 32 positions: 9 of 10 with 10 facts, 2 of 20 with 20.
+- **The end of the conversation stays in the linear memory.** The circuit carries facts better than it carries who the model was being. So on waking the last 512 tokens are read, only what they left in the linear memory is kept, and the text is dropped. In one conversation where the model had been given a name, it said that name in 11 of 12 ways of asking who it was, against 3 of 12 with the circuit alone; the end of another conversation gave 7 of 12, so part of the gain is not about that conversation.
 
 Limits, measured or not yet: three short conversations of mine and questions close to the ones the model asked itself; a long conversation was not tested, and that is where it matters most. In a real conversation of 14,418 tokens the circuit brought back names and subjects, not the whole person.
 
@@ -275,10 +278,10 @@ Open the page and give the path of the `.gguf`: it is asked the first time. Then
 
 - **Talk.** The panel picks the fastest engine your processor runs, applies the chat template, and reads only what is new in each message.
 - **Circuits.** A `.circuit` file (compiled by [Pulse Core](https://github.com/Aero-by-AI/pulse-core)) in `demiurge_kit/circuits` goes into the weights and comes out between two answers. `circuits/fome.circuit` is an example.
-- **Memory.** Sleep turns the conversation held into a memory file in `demiurge_kit/memory`; wake fires it once on an empty engine, and it leaves.
+- **Memory.** Sleep turns the conversation held into a memory file in `demiurge_kit/memory`; wake fires it once on an empty engine, and it leaves. With one memory in, the buttons of the others say **Add**: a second one comes in and the conversation goes on (`/add NAME`). **No memory** takes them all out and starts again.
 - **Stop** cuts the answer after the word being made.
 
-Settings by environment: `CONTEXT=65536` (tokens of the conversation; 32,768 if not set), `BIND=0.0.0.0 HOSTS="name"` to serve other computers, `ENGINE=/path/demiurge` to choose the engine yourself. `sh start.sh 8300` changes the port.
+Settings by environment: `CONTEXT=65536` (tokens of the conversation; 32,768 if not set), `BIND=0.0.0.0 HOSTS="name"` to serve other computers, `ENGINE=/path/demiurge` to choose the engine yourself, `TAIL=0` to wake with the circuit alone, `MOST_MEMORIES=3` to try more memories in one conversation. `sh start.sh 8300` changes the port.
 
 There are engines already compiled in `demiurge_kit/engine` (Linux, x86-64), made on Ubuntu 24.04. To try them without compiling: `chmod +x demiurge_kit/engine/*/demiurge`, with `libgomp` installed (`apt install libgomp1`). They need a C library of 2.38 or later (Ubuntu 24.04, Fedora 39, Debian 13); in an older system run `build.sh`, which also puts the C library beside each engine.
 
@@ -391,6 +394,7 @@ Qwen4 35B in Q8_0, on the processor and the SSD of a Ryzen AI Max (16 threads), 
 - Wake thread: one symbol and one changed matrix make the model say 12 whole memories by itself, and the weights come back byte by byte: 12 of 12.
 - A memory written straight into the state, with no step of the model: 34 of 36 questions with all the places; 8 of 36 with 128 places.
 - A memory that fires once and leaves: 9 of 9 in a small trial on the Qwen4. A long conversation was not tested.
+- Memories in one conversation, read by hand: two, 9 of 10 (10 of 10 with talk between them); four, 12 of 20 (15 of 20); eight, 7 of 24 (10 of 24). Each one alone: 39 of 40. No memory, or memories without the answer: 0 of 8.
 
 ## How it works
 
@@ -412,6 +416,8 @@ Qwen4 35B in Q8_0, on the processor and the SSD of a Ryzen AI Max (16 threads), 
 | `pulse FILE`, `unpulse`, `circuits` | Circuits of a compiled Pulse file, in and out by name. |
 | `compact`, `inject`, `eject` | What is held becomes a small change of the weights; start empty with it on; take it away. |
 | `kindle`, `fire` | What is held becomes a circuit that fires once; fire it on an empty engine. |
+| `add` | Fire another one beside the conversation that is held: its positions come after it, and the conversation goes on. |
+| `ssm keep`, `ssm put` | Keep a copy of the linear memories, and put it in the place of the ones of now. |
 | `sleep`, `wake` | A route that makes the model say again all it holds. |
 | `probe`, `probes`, `aside` | Questions about what is held, to solve and to check a memory. |
 | `measure`, `nudge` | How far all that is in (changes, plugs, circuits without rules) moves the scores, beside the move of one last bit. |

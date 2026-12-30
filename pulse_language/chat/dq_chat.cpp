@@ -28,6 +28,9 @@
 //   kindle FILE [slots=32] [symbol=ID] [steps=15] [turns=12] [recipe=FILE]   what is held becomes a circuit that fires once (FireOnce.h). What is held stays.
 //                                 recipe: a compiled memory of Pulse, for the name and the slots. The circuits that are in go out for the solve and come back.
 //   fire FILE [draw=SEED] [zero=1]   starts empty: circuit in, its symbols once with no output, circuit out. `held` then has only the symbols.
+//   add FILE                      fires beside what is held: its symbols come after it, and the conversation goes on. Only what they left in the attention comes;
+//                                 the linear memories stay as they were. `at`: where its symbols begin.
+//   ssm keep, ssm put             keeps a copy of the linear memories; puts it in the place of the ones of now. What the attention holds stays.
 //   between ID ID ...             what `fire` will always be followed by (the system turn): `kindle` solves each question after it. Alone: nothing.
 //   weights                       a hash of the matrices a circuit can change.
 //   measure ID ID ...             a text read from empty, without and with all that is in (change, plugs, circuits): how far the scores move.
@@ -152,6 +155,7 @@ int main(int argc, char** argv)
 	std::vector<int32_t> marked;
 	FireAside aside;
 	std::vector<int32_t> between;
+	std::vector<LinearState> keptLinear; // Of `ssm keep`.
 	auto collect = [&](BlockWork& work, uint32_t layer)
 	{
 		if (!collecting)
@@ -503,7 +507,26 @@ int main(int argc, char** argv)
 			}
 			continue;
 		}
-		if (order == "fire")
+		if (order == "ssm")
+		{
+			std::string what;
+			words >> what;
+			if (held.empty() || hasNameless() || (what != "keep" && (what != "put" || keptLinear.empty())))
+			{
+				PrintError("usage: ssm keep, then ssm put, with something held and no change of `inject` in");
+				continue;
+			}
+			if (what == "keep")
+				keptLinear = run.linear;
+			else
+			{
+				run.linear = keptLinear;
+				rows = RouteRows{};
+			}
+			PrintLine("{\"event\":\"ssm\",\"held\":" + std::to_string(held.size()) + "}");
+			continue;
+		}
+		if (order == "fire" || order == "add")
 		{
 			double begin = GetSeconds();
 			std::string file, note, kind;
@@ -511,7 +534,7 @@ int main(int argc, char** argv)
 			FireOptions how;
 			RunState empty;
 			int64_t seed = -1;
-			bool zero = false, good = (bool)(words >> file);
+			bool joins = order == "add", whole = !held.empty() && !aside.set, zero = false, good = (bool)(words >> file);
 			for (std::string word; words >> word;)
 				if (word.rfind("draw=", 0) == 0)
 					seed = atoll(word.c_str() + 5);
@@ -521,7 +544,14 @@ int main(int argc, char** argv)
 					good = false;
 			if (!good || !sockets.plugs.empty() || hasNameless())
 			{
-				PrintError(good ? "something is plugged, or a circuit is in" : "usage: fire FILE [draw=SEED] [zero=1]");
+				PrintError(good ? "something is plugged, or a circuit is in" : "usage: " + order + " FILE [draw=SEED] [zero=1]");
+				continue;
+			}
+			for (uint32_t i = 0; i < model.config.layers; i++) // Places in files, or hidden, are not joined.
+				whole = whole && (model.layers[i].linear || (run.attention[i].past.empty() && run.attention[i].indexFrom == 0 && run.attention[i].seenFrom == 0));
+			if (joins && !whole)
+			{
+				PrintError("nothing is held to add to");
 				continue;
 			}
 			if (!ReadMemory(file, read, note, error))
@@ -540,6 +570,11 @@ int main(int argc, char** argv)
 			for (Pulse::Distortion& d : read.distortions)
 				if (zero)
 					std::fill(d.up.begin(), d.up.end(), 0.0f);
+			if (joins && (uint64_t)run.position + how.slots >= context)
+			{
+				PrintError("it does not fit in the context");
+				continue;
+			}
 			size_t freed = held.size();
 			double hashed = 0;
 			bool same = false; // With the circuits that stay out: only what the memory did.
@@ -557,6 +592,36 @@ int main(int argc, char** argv)
 				}))
 			{
 				PrintError(error);
+				continue;
+			}
+			if (joins)
+			{
+				const ModelConfig& c = model.config;
+				uint32_t at = run.position, total = at + empty.position;
+				YarnRope turn = run.yarn;
+				turn.magnitude = 1; // The keys have it already.
+				for (uint32_t i = 0; i < c.layers; i++)
+				{
+					if (model.layers[i].linear)
+						continue;
+					AttentionState& to = run.attention[i];
+					AttentionState& from = empty.attention[i];
+					for (uint32_t p = 0; p < empty.position; p++)
+						RotateHeads(from.keys.data() + (size_t)p * c.kvHeads * c.headDim, c.kvHeads, c.headDim, c.rotaryDim, at, c.ropeTheta, turn);
+					RoundHalfList(from.keys);
+					to.keys.insert(to.keys.end(), from.keys.begin(), from.keys.end());
+					to.values.insert(to.values.end(), from.values.begin(), from.values.end());
+					to.indexKeys.insert(to.indexKeys.end(), from.indexKeys.begin(), from.indexKeys.end());
+					PoolIndexBlocks(run, model.layers[i], to, total / c.blockSize);
+					if (to.kept == at)
+						to.kept = total;
+				}
+				run.position = total;
+				for (uint32_t k = 0; k < how.slots; k++)
+					held.push_back(how.symbol + (int32_t)k);
+				rows = RouteRows{};
+				mark = InjectMark{};
+				PrintLine("{\"event\":\"add\",\"slots\":" + std::to_string(how.slots) + ",\"at\":" + std::to_string(at) + ",\"weights_same\":" + (same ? "true" : "false") + ",\"left\":\"" + writeHash(HashState(run)) + "\",\"seconds\":" + WriteReal(GetSeconds() - begin - hashed, 5) + "}");
 				continue;
 			}
 			forget();

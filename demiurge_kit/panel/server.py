@@ -9,6 +9,8 @@ HERE, ROOT = pathlib.Path(__file__).resolve().parent, engine.ROOT
 PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 8210
 BIND, HOSTS = os.environ.get("BIND", "127.0.0.1"), os.environ.get("HOSTS", "").split()  # To serve other computers of the house: BIND=0.0.0.0 and HOSTS with the names they type.
 CONTEXT, ANSWER = int(os.environ.get("CONTEXT", 32768)), 2048  # Tokens of the whole conversation, and of one answer at most.
+TAIL = int(os.environ.get("TAIL", 512))  # Tokens of the end of a slept conversation read before its circuit fires: only what they leave in the linear memory stays. 0: the circuit alone.
+MOST = int(os.environ.get("MOST_MEMORIES", 2))  # Memories in one conversation. Measured: two are used well, four are mixed up.
 SAVED, SETTINGS = ROOT / "conversation.json", ROOT / "settings.json"  # SETTINGS: the path of the model.
 CIRCUITS, MEMORIES = ROOT / "circuits", ROOT / "memory"  # NAME.circuit stays in the weights until it is taken out; NAME.fire is a memory, which fires once.
 
@@ -45,7 +47,7 @@ class Chat:
             for k, v in values.items(): setattr(self, k, v)
             self.version += 1; self.change.notify_all()
 
-    def show(self): return dict(version=self.version, state=self.state, reading=self.reading, messages=self.messages, used=len(self.ids), context=CONTEXT, problem=self.problem, model=self.model, plugs=self.plugs, circuits=list(self.circuits), files=sorted(p.stem for p in CIRCUITS.glob('*.circuit')), memory=self.memory, kept=self.names(), asleep=bool(self.asleep))
+    def show(self): return dict(version=self.version, state=self.state, reading=self.reading, messages=self.messages, used=len(self.ids), context=CONTEXT, problem=self.problem, model=self.model, plugs=self.plugs, circuits=list(self.circuits), files=sorted(p.stem for p in CIRCUITS.glob('*.circuit')), memory=self.memory and {k: v for k, v in self.memory.items() if k != 'tail'}, kept=self.names(), first=[k for k in self.names() if self.starts(k)], most=MOST, asleep=bool(self.asleep))
 
     def wait(self, version):
         with self.change:
@@ -106,10 +108,54 @@ class Chat:
         """The memory fires when what the engine holds is not the beginning of `ids`: at the opening, after a restart, after an answer that failed. Without it the engine would read the symbols as words."""
         if not self.memory or ids[:self.memory["slots"]] != self.symbols(): return
         held = self.order("held")["ids"]
-        if held and len(held) < len(ids) and held == ids[:len(held)]: return
+        if held and held == ids[:len(held)]: return
         self.fire()
+        for m in self.memory.get("added", []): self.reach(ids[:m["at"]]); self.join(m)
+
+    def reach(self, ids):
+        """The engine holds exactly `ids`. What it holds is the beginning of them; asked for just what it already holds, it would forget all and read the symbols as words."""
+        if self.demand("held")["ids"] != ids: self.write_all(ids, 1)
+
+    def join(self, m):
+        """Another memory after what is held: its circuit fires beside the conversation, and only what its symbols left in the attention comes."""
+        got = self.demand(f"add memory/{m['name']}.fire")
+        if not got["weights_same"]: raise ValueError("the weights did not come back the same after firing")
+        if got["at"] != m["at"]: raise ValueError("the memory went in at the wrong place")
+
+    known = {}
+    def starts(self, name):
+        """Solved to be followed by the system turn: it can only be the first memory."""
+        note = MEMORIES / f"{name}.json"; when = note.stat().st_mtime if note.exists() else 0
+        if self.known.get(name, (None,))[0] != when: self.known[name] = when, bool(when and json.loads(note.read_text("utf-8")).get("system"))
+        return self.known[name][1]
+
+    def inside(self): return [self.memory["name"], *(m["name"] for m in self.memory.get("added", []))] if self.memory else []
+
+    def ending(self, talk):
+        """The end of a slept conversation, for the linear memory: its own words, without the symbols and the system turn. When it was short, the end of the one before it comes first."""
+        if talk.get("tail"): return talk["tail"][-TAIL:] if TAIL else []
+        ids, old = talk.get("ids") or [], talk.get("memory") or {}
+        for m in reversed(old.get("added", [])): ids = ids[:m["at"]] + ids[m["at"] + m["slots"]:]
+        ids = ids[old.get("slots", 0):]
+        if ids[:len(self.first)] == self.first: ids = ids[len(self.first):]
+        return ((old.get("tail") or []) + ids)[-TAIL:] if TAIL else []
 
     def fire(self):
+        """The circuit fires once. With a `tail`, the end of the conversation is read first, only its linear memory is kept, and it takes the place of the one the symbols left."""
+        tail = self.memory.get("tail")
+        if not tail: return self.fire_circuit()
+        try:
+            self.demand("eject"); began = time.time(); self.write_all(self.first + tail, 1); self.demand("ssm keep"); self.memory["tail_seconds"] = round(time.time() - began, 1)
+            self.fire_circuit(); base = self.symbols() + (self.first if self.memory.get("system") else [])
+            if self.memory.get("system"): self.write_all(base, 1)
+            self.demand("ssm put")
+            if self.demand("held")["ids"] != base: raise ValueError("the context did not end with only the circuit")
+        except Exception: self.order("eject"); raise  # Never the circuit with half of it: the next message tries again from nothing.
+
+    def tail_note(self):
+        n = len(self.memory.get("tail") or []); return f" The end of the conversation ({n} tokens) was read in {self.memory['tail_seconds']} s and dropped: only what it left in the linear memory stays." if n else ""
+
+    def fire_circuit(self):
         got = self.order(f"fire memory/{self.memory['name']}.fire")
         if got["event"] != "fire": raise ValueError("the memory did not go in: " + str(got.get("error")))
         if not got["weights_same"]: raise ValueError("the weights did not come back the same after firing")
@@ -119,6 +165,7 @@ class Chat:
         """Reads the kept conversation now, so that the first message does not wait for it. The one token it makes is thrown away."""
         try:
             self.tell(state="loading", reading=0); self.remember(self.ids)
+            if self.memory and self.order("held")["ids"] == self.ids: return  # Asked for exactly what it holds, the engine forgets it and reads the symbols as words.
             self.engine.stdin.write(f"ask 1 {self.end} {' '.join(map(str, self.ids))}\n"); self.engine.stdin.flush()
             for line in self.engine.stdout:
                 e = json.loads(line)
@@ -141,7 +188,7 @@ class Chat:
         return json.loads(self.engine.stdout.readline() or '{"event":"error","error":"the engine closed"}')
 
     KINDS = {"cabeca": "head", "cabeça": "head", "especialista": "expert", "comum": "shared"}  # The Portuguese words of the first version still work.
-    OLD = {"/peca": "/plug", "/injetar": "/inject", "/remover": "/remove", "/lembrar": "/remember", "/esquecer": "/forget", "/gravar": "/record"}
+    OLD = {"/peca": "/plug", "/injetar": "/inject", "/remover": "/remove", "/lembrar": "/remember", "/somar": "/add", "/esquecer": "/forget", "/gravar": "/record"}
     def plug(self, text):
         """`/plug`, typed by the user: strength of a head or of an expert, straight in the engine. The model is not told."""
         words = text.split()[1:]
@@ -193,15 +240,37 @@ class Chat:
         finally: self.tell(state="ready")
 
     def circuit(self, text):
-        """`/remember NAME`: a new conversation that starts with a memory: it goes in, fires once and goes out. `/forget`: a new conversation with none. `/record NAME TEXT`: a text becomes a memory."""
+        """`/remember NAME`: a new conversation that starts with a memory: it goes in, fires once and goes out. `/add NAME`: one more memory in the conversation that goes on. `/forget`: a new conversation with none. `/record NAME TEXT`: a text becomes a memory."""
         order, _, rest = text.partition(" "); rest = rest.strip(); name, _, body = rest.partition(" "); body = " ".join(body.split())
         if order == "/remember" and name not in self.names(): return "Memories kept: " + (", ".join(self.names()) or "none") + ". Use /remember NAME."
+        if order == "/add":
+            if name not in self.names(): return "Memories kept: " + (", ".join(self.names()) or "none") + ". Use /add NAME."
+            if self.asleep: return "It is asleep. Press Wake up."
+            if not self.memory: return "There is no memory in this conversation yet. Use /remember NAME first."
+            if name in self.inside(): return f"The memory {name} is already in this conversation."
+            if len(self.inside()) >= MOST: return f"This conversation already has {MOST} memories. With more than that the model mixes the facts."
+            if self.starts(name): return "This memory can only be the first. Use /remember NAME."
         if order == "/record" and (not re.fullmatch(r"[A-Za-z0-9_-]{1,40}", name) or len(body) < 20): return "Use: /record NAME TEXT. The name has only letters and numbers, and the text has the facts."
         if order == "/record" and name in self.names(): return f"There is already a memory called {name}. Choose another name."
         with self.change:
             if self.state != "ready": return "Demiurge is still busy."
             self.state = "tool"
-        self.tell(state="tool"); threading.Thread(target=self.change_memory, args=(order, name, body), daemon=True).start()
+        self.tell(state="tool"); threading.Thread(target=self.add_memory if order == "/add" else self.change_memory, args=(name,) if order == "/add" else (order, name, body), daemon=True).start()
+
+    def add_memory(self, name):
+        """Nothing said is lost: the symbols of the memory come after what is held."""
+        note = dict(role="tool", name="", args={}, text=f"Adding {name}…", wrong=False); self.messages.append(note); self.tell(); began = time.time()
+        try:
+            if self.engine.poll() is not None: self.restart()
+            m = dict(name=name, **read_shape(name), at=len(self.ids)); talk = MEMORIES / f"{name}.json"; facts = json.loads(talk.read_text("utf-8")).get("facts", []) if talk.exists() else []
+            if m["at"] + m["slots"] + 16 > CONTEXT: raise ValueError("it does not fit in this conversation")
+            self.remember(self.ids); self.reach(self.ids); self.join(m)
+            self.memory = dict(self.memory, added=[*self.memory.get("added", []), m]); self.ids = self.ids + list(range(m["symbol"], m["symbol"] + m["slots"])); self.facts = self.facts + facts
+            note["text"] = f"Memory {name} added in {time.time() - began:.0f} s; the conversation goes on. It now has {len(self.inside())} memories: {', '.join(self.inside())}. The weights are the same as before. The context has {len(self.ids)} positions."
+        except Exception as e:
+            note.update(wrong=True, text=f"{name} was not added: {e}. The conversation is as it was.")
+            if self.engine.poll() is not None or not isinstance(e, ValueError): self.restart()
+        self.save_and_finish()
 
     def change_memory(self, order, name, body):
         note = dict(role="tool", name="", args={}, text="", wrong=False)
@@ -214,8 +283,9 @@ class Chat:
             else:
                 said = note["text"] + " " if order == "/record" else ""; tell(said + f"Firing {name}…"); self.order("eject")
                 talk = MEMORIES / f"{name}.json"; told = json.loads(talk.read_text("utf-8")) if talk.exists() else {}; self.facts = told.get("facts", [])  # A slept talk brings its facts, for the next sleep.
-                self.memory = dict(name=name, **read_shape(name)); began = time.time(); self.ids = self.symbols() + (self.first if told.get("system") else []); self.fire()  # system: solved to be followed by the system turn.
-                tell(said + f"Memory {name}: the circuit went into the weights, fired once and came out in {time.time() - began:.0f} s. The weights are the same as before. The context has {len(self.ids)} positions and not one word of the text.")
+                self.memory = dict(name=name, **read_shape(name), system=bool(told.get("system")), tail=self.ending(told)); began = time.time(); self.fire()
+                self.ids = self.symbols() + (self.first if self.memory["system"] else [])  # system: solved to be followed by the system turn.
+                tell(said + f"Memory {name}: the circuit went into the weights, fired once and came out in {time.time() - began:.0f} s. The weights are the same as before. The context has {len(self.ids)} positions and not one word of the text.{self.tail_note()}")
             self.save()
         except Exception as e:
             self.messages, self.ids, self.memory, self.asleep, self.slept, self.facts = previous
@@ -237,8 +307,8 @@ class Chat:
     def wake_up(self):
         note = dict(role="tool", name="", args={}, text="Waking up: the circuit is going in…", wrong=False); self.messages.append(note); self.tell()
         try:
-            self.demand("eject"); self.memory = self.asleep; self.ids = self.symbols(); began = time.time(); self.fire(); self.asleep = None; self.slept = len(self.messages)
-            note["text"] = f"Awake. The circuit went into the weights, fired once and came out in {time.time() - began:.0f} s. The context has {len(self.ids)} positions; the text of the conversation above is not in it."
+            self.demand("eject"); self.memory = dict(self.asleep, tail=self.ending(json.loads((MEMORIES / f"{self.asleep['name']}.json").read_text("utf-8")))); self.ids = self.symbols(); began = time.time(); self.fire(); self.asleep = None; self.slept = len(self.messages)
+            note["text"] = f"Awake. The circuit went into the weights, fired once and came out in {time.time() - began:.0f} s. The context has {len(self.ids)} positions; the text of the conversation above is not in it.{self.tail_note()}"
         except Exception as e: self.asleep = self.asleep or self.memory; self.memory, self.ids = None, []; note.update(wrong=True, text=f"It did not wake up: {e}. The circuit is still kept."); self.restart()
         self.save_and_finish()
 
@@ -257,7 +327,8 @@ class Chat:
             C = self.cutter; turn = lambda q: C.encode(make_probes.turn(q)); text = lambda ids: C.decode([i for i in ids if i != self.end]).strip()
             held = self.demand("held")["ids"]
             if held != self.ids[:len(held)] or len(held) < len(self.ids) - 3:  # The engine opened again meanwhile.
-                tell("Going to sleep: reading the conversation again."); self.demand("eject"); self.remember(self.ids); self.write_all(self.ids[:-1], 1)
+                tell("Going to sleep: reading the conversation again."); self.demand("eject"); self.remember(self.ids)
+                if len(self.demand("held")["ids"]) < len(self.ids) - 1: self.write_all(self.ids[:-1], 1)
             parts = dream.stretches(talk); new = []
             for k, part in enumerate(parts):  # The conversation moves aside, she writes the questions of one part, and it comes back.
                 tell(f"Sleeping, step 1 of 3: the model goes over the conversation ({k + 1} of {len(parts)}).")
@@ -279,7 +350,7 @@ class Chat:
             for q, made in own: self.demand(dream.probe(C, "fit", 3, q, made))
             tell("Sleeping, step 3 of 3: working out the change of the weights.")
             name = f"sleep/{time.strftime('%m%d-%H%M%S')}"; got = self.demand(f"kindle memory/{name}.fire slots=32")
-            (MEMORIES / f"{name}.json").write_text(json.dumps(dict(messages=self.messages[:-1], ids=self.ids, memory=self.memory, facts=facts), ensure_ascii=False), "utf-8")  # To go back; never read when she wakes.
+            (MEMORIES / f"{name}.json").write_text(json.dumps(dict(messages=self.messages[:-1], ids=self.ids, memory=self.memory, facts=facts), ensure_ascii=False), "utf-8")  # To go back. When it wakes, only the last TAIL tokens are read, for the linear memory.
             self.demand("eject"); self.asleep, self.memory, self.ids, self.facts = dict(name=name, slots=32, symbol=32), None, [], facts
             tell(f"Asleep. The conversation ({used} positions) became a circuit of {got['bytes'] / 1e6:.1f} MB, in {time.time() - began:.0f} s. The context is empty. You can switch it off; it remembers when it wakes up.")
         except Exception as e: note.update(wrong=True, text=f"It did not fall asleep: {e}. The conversation is as it was."); self.restart()
@@ -321,7 +392,7 @@ class Chat:
         if order in self.OLD: text = self.OLD[order] + text[len(order):]; order = self.OLD[order]
         if order == "/plug": return self.plug(text)
         if order in ("/inject", "/remove"): return self.put_circuit(text)
-        if order in ("/remember", "/forget", "/record"): return self.circuit(text)
+        if order in ("/remember", "/add", "/forget", "/record"): return self.circuit(text)
         said = re.sub(r"[^a-zà-ú ]", "", text.lower()).strip()
         if said in ("sleep", "go to sleep", "wake", "wake up", "dormir", "dorme", "vai dormir", "pode dormir", "acordar", "acorda"): return self.rest(said.startswith(("wake", "acorda")))
         if self.asleep: return "It is asleep. Press Wake up."

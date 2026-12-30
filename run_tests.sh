@@ -23,7 +23,7 @@ echo "compiled $(grep -c '^0 ' $O/built) of $(wc -l < $O/built)"; for f in $(gre
 one() { n=$1; shift; turn; ( s=$(date +%s); timeout ${LIMIT:-300} "$@" > $O/$n.txt 2>&1 </dev/null; echo "$? $n $(( $(date +%s) - s ))s" >> $O/tests ) & }
 file() { ls $T/$1*.gguf | head -1; }
 one wide $B/test_wide; one fast_rows $B/test_fast_rows; one device_rows $B/test_device_rows; one inject $B/test_inject; one transposed $B/test_transposed; one rounding $B/test_block --rounding
-one crew python3 direct_query/tests/test_crew.py $B/dq_crew $B/fake_plugin.so; one server python3 agents/tests/test_server.py
+one crew python3 direct_query/tests/test_crew.py $B/dq_crew $B/fake_plugin.so; one server python3 agents/tests/test_server.py; one memories python3 demiurge_kit/tests/test_memories.py
 one language python3 pulse_language/tests/test_language.py $C; one signals python3 pulse_language/tests/signals/test_signals.py; one signal_rules $B/test_rules
 for m in fused3 split_ties allq8 no_ple; do k=$T/$m.tokens.txt; f=$(file $m); timeout 60 python3 pulse_language/tests/signals/test_signals.py $f > $P/$m.circuit </dev/null
 	for s in float32 decode; do d=$P/$m.$s; mkdir -p $d/reading $d/split $d/sockets
@@ -32,7 +32,7 @@ for m in fused3 split_ties allq8 no_ple; do k=$T/$m.tokens.txt; f=$(file $m); ti
 		one engine.$m.$s $B/test_engine $f $k $s; one live.$m.$s $B/test_live $f $k $s; one engine_rules.$m.$s $B/test_engine_rules $f $k $s $P/$m.circuit
 	done; done; wait
 one proof $B/test_proof demiurge_kit/circuits/*.circuit $(ls $C/*.circuit 2>/dev/null)
-for t in fire inject plugs route; do one chat_$t python3 direct_query/tests/test_chat_$t.py $B/dq_chat $T; done
+for t in add fire inject plugs route; do one chat_$t python3 direct_query/tests/test_chat_$t.py $B/dq_chat $T; done
 for t in chat memory whole_way rules_run; do one $t python3 pulse_language/tests/test_$t.py $B $T; done; one weights python3 pulse_language/tests/test_weights.py run $B $T
 for t in trace out path; do one $t python3 answer_trace/tests/test_$t.py $B $T; done; one mcp python3 answer_trace/mcp/test_server.py $B $T; one debug python3 synthetic_debugger/tests/test_debug.py $B $T; wait
 
