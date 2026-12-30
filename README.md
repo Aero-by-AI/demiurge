@@ -9,18 +9,56 @@
 <a href="https://discord.gg/Xqzf6Md7jb"><img alt="chat on Discord" src="https://img.shields.io/badge/chat-Discord-5865f2?logo=discord&logoColor=white"></a>
 </p>
 
-**Demiurge** is an engine in C++, written from zero, for the Qwen4 35B (a mixture of experts; 30 of its 40 layers are Gated DeltaNet, a linear attention, and every 4th one is full attention). It answers reading the model **straight from the SSD, on the processor alone**: no graphics card, no llama.cpp, no gufo, and with as little as 1 GB of memory. Its sums give **the same bits** as gufo's CPU reference code on the same file ([what was compared](#at-a-glance)).
+## What happens when you give an AI a laboratory inside another AI?
 
-It is not only an engine that answers. Every piece of the model has an address and a socket, and so it is also a **debugger** (which pieces chose this word?), an **editor** (change, switch off or replace a piece while the model runs, and the file is never written), the place where **[Pulse Core](https://github.com/Aero-by-AI/pulse-core) circuits** run, and where a conversation becomes a **memory in the weights**.
+Tell your agent: *"Find out why Qwen4 chose that word. Then try to prove yourself wrong."*
+
+**Demiurge** gives it the tools to do that, over MCP, on a real 35B model:
+
+1. **It listens.** The agent gives Qwen4 a text and sees the next words it is considering.
+2. **It finds the suspects.** Every attention head and every expert has an address. The agent asks which of them pushed for one word against another.
+3. **It pulls them out.** The suspects are switched off and everything after them reacts: the model decides again without them.
+4. **It doubts itself.** The same is done to pieces drawn at random. If those weigh as much, the suspect was innocent.
+
+Nothing is written to the model: its file is only read. [Connect your agent](#connect-your-agent).
+
+You can go in by hand too. Switch a piece off in the middle of a conversation, change its strength, put in a circuit written in [Pulse Core](https://github.com/Aero-by-AI/pulse-core), a language made for this, and take it out again: the weights come back bit for bit.
+
+Underneath is an inference engine in C++, written from zero for the Qwen4 35B, whose sums give **the same bits** as gufo's CPU reference code on the same file ([what was compared](#at-a-glance)). It needs no graphics card, no llama.cpp and no gufo. And since it reads the model straight from the SSD, the computer you already have may be enough: it has run with 1 GB of memory.
 
 > Qwen4 engine by Peasant Smith / Project Maya - https://github.com/mw00/project-maya
 > (for the parts in `direct_query/src/maya` and what `direct_query/ORIGEM-MAYA.md` lists)
 
-[At a glance](#at-a-glance) · [Circuits](#circuits-memory-in-the-weights) · [What it is for](#what-it-is-for) · [Beside gufo and llama.cpp](#beside-gufo-and-llamacpp) · [Against llama.cpp](#against-llamacpp) · [How to use](#how-to-use) · [What it does](#what-it-does) · [Numbers](#numbers) · [How it works](#how-it-works) · [The chat commands](#the-chat-commands) · [The tools](#the-tools) · [Where it stands](#where-it-stands) · [What was tried and did not pass](#what-was-tried-and-did-not-pass) · [Folders](#folders)
+[Connect your agent](#connect-your-agent) · [At a glance](#at-a-glance) · [Circuits](#circuits-memory-in-the-weights) · [What it is for](#what-it-is-for) · [Beside gufo and llama.cpp](#beside-gufo-and-llamacpp) · [Against llama.cpp](#against-llamacpp) · [How to use](#how-to-use) · [What it does](#what-it-does) · [Numbers](#numbers) · [How it works](#how-it-works) · [The chat commands](#the-chat-commands) · [The tools](#the-tools) · [Where it stands](#where-it-stands) · [What was tried and did not pass](#what-was-tried-and-did-not-pass) · [Folders](#folders)
+
+## Connect your agent
+
+Any agent that speaks MCP can use it. The server runs on the Linux machine that has the model. Compile the engine of the trace, here for AMD with AVX-512:
+
+```sh
+cd answer_trace
+g++ -std=c++20 -O3 -ffp-contract=off -DDQ_FAST_MATVEC -fopenmp -mavx2 -mfma -mf16c \
+    -mavx512f -mavx512bw -mavx512dq -mavx512vl -mavx512vnni tools/dq_serve.cpp -o dq_serve
+```
+
+On Intel, change the options as in [The tools](#3-the-tools). Then give your agent this server, with full paths (in Claude Code: `claude mcp add answer-trace -- ` and the same line):
+
+```sh
+python3 /path/demiurge/answer_trace/mcp/server.py /path/demiurge/answer_trace/dq_serve /path/MODEL.gguf
+```
+
+| Tool | What the agent gets |
+|---|---|
+| `trace_read` | Reads a text and gives the 10 likeliest next words. |
+| `trace_word` | Which pieces made one word beat another. These are suspects, not proof. |
+| `trace_test` | Takes pieces out: together, one by one, and 5 draws of pieces of the same kind to compare. |
+| `trace_status` | Whether the engine is open, the free memory and the load of the machine. |
+
+**Where it stands.** The server has answered on the real Qwen4. A whole investigation led by an agent alone has not been recorded yet. `trace_test` takes pieces out of the last word only, and a reading takes the whole processor for seconds to minutes.
 
 ## At a glance
 
-**Model.** `Qwen4-35B-A3B` in GGUF, and it is quantised: `Q8_0` weights, some tensors in `BF16` and `F32`, the embedding and n-gram tables in `IQ4_NL`. About 48 GB on disk.
+**Model.** `Qwen4-35B-A3B` in GGUF, a mixture of experts: 30 of its 40 layers are Gated DeltaNet, a linear attention, and every 4th one is full attention. It is quantised: `Q8_0` weights, some tensors in `BF16` and `F32`, the embedding and n-gram tables in `IQ4_NL`. About 48 GB on disk.
 
 **Speed.** Tokens per second, on the same Ryzen AI Max:
 
@@ -263,7 +301,7 @@ Qwen4 35B in Q8_0, on the processor and the SSD of a Ryzen AI Max (16 threads), 
 
 **Inside the model**
 
-- Answer trace: taking out the 8 pieces it points at weighs more than 8 drawn pieces in **24 of 24** texts; the answer changes in 11 (with drawn pieces: 2 of 120).
+- Answer trace: taking out the 8 pieces it points at weighs more than 8 drawn pieces in **24 of 24** texts; the next word changes in 11 (with drawn pieces: 2 of 120). In the cases we read, what changed was mostly the form of the answer ("House" became "house", or a bold mark came first), not its meaning.
 - Sockets on the real model: 16 heads of layer 3 off changed 16 of 16 words; everything taken out, the answer is the one of the start.
 - 2-bit vocabulary: the right word among the first 16 in 436 of 436 positions.
 - Wake thread: one symbol and one changed matrix make the model say 12 whole memories by itself, and the weights come back byte by byte: 12 of 12.
@@ -315,8 +353,8 @@ Each is one program in `direct_query/tools` or `answer_trace/tools`, and prints 
 
 ## Where it stands
 
-- **Runs on the real Qwen4:** the engine (AMD desktop and Intel notebook), guess and check, the kept reading, branches, sockets, the trace of the last word, Pulse circuits in and out, the wake thread, the fire-once memory in a small trial, the panel on AMD and on Intel.
-- **Only on small models so far:** base and rest (`Split.h`), the trace in blocks.
+- **Runs on the real Qwen4:** the engine (AMD desktop and Intel notebook), guess and check, the kept reading, branches, sockets, the trace of the last word, the trace in blocks, its MCP server, Pulse circuits in and out, the wake thread, the fire-once memory in a small trial, the panel on AMD and on Intel.
+- **Only on small models so far:** base and rest (`Split.h`), the debugger with a tape (`synthetic_debugger/`).
 - **One family of models:** Qwen4 35B A3B in Q8_0. Other files are refused unless you pass `--any-shape`, which exists for the tiny test models.
 - **Linux only today.** The port to Windows is written (`demiurge_kit/port`) and was never compiled.
 - **No server for other programs yet** (no OpenAI-style API): it is the panel, the engine on stdin and the tools.
