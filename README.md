@@ -13,6 +13,9 @@
 
 Tell your agent: *"Find out why Qwen4 chose that word. Then try to prove yourself wrong."*
 
+<p align="center"><img src="docs/agent-debugs-qwen4.gif" alt="An AI agent asks why Qwen4 answered Ankara. It traces 52,441 pieces, suspects three experts, takes each out and clears one of them. Without the other two, the lead of Ankara over Istanbul falls from 14.8 to 6.3; five random pairs leave it at 15.3 to 16.2. Without 16 pieces the lead is 0.3 and the model still says Ankara." width="100%"></p>
+<p align="center"><sub>A real session, drawn from <a href="docs/agent-session.jsonl">its log</a>. One question, picked from 12 for its large drop; only the next word was tested. The answer got weaker, it did not change.</sub></p>
+
 **Demiurge** gives it the tools to do that, over MCP, on a real 35B model:
 
 1. **It listens.** The agent gives Qwen4 a text and sees the next words it is considering.
@@ -54,7 +57,7 @@ python3 /path/demiurge/answer_trace/mcp/server.py /path/demiurge/answer_trace/dq
 | `trace_test` | Takes pieces out: together, one by one, and 5 draws of pieces of the same kind to compare. |
 | `trace_status` | Whether the engine is open, the free memory and the load of the machine. |
 
-**Where it stands.** The server has answered on the real Qwen4. A whole investigation led by an agent alone has not been recorded yet. `trace_test` takes pieces out of the last word only, and a reading takes the whole processor for seconds to minutes.
+**Where it stands.** The server has answered on the real Qwen4. One whole investigation by an agent is recorded, the one [at the top](docs/agent-session.jsonl): a single question, picked from 12. `trace_test` takes pieces out of the last word only, and a reading takes the whole processor for seconds to minutes.
 
 ## At a glance
 
@@ -406,7 +409,7 @@ Kept here so nobody tries it twice.
 | `demiurge_kit/` | The panel, the build for AMD and Intel, the compiled engines, the port to Windows. |
 | `synthetic_debugger/` | The debugger with a tape: record, go back, change, write on. |
 | `gufo/` | The rule of Demiurge as a patch for gufo 0.42. |
-| `docs/` | The banner and the figures of the circuits. |
+| `docs/` | The banner, the figures, and the recorded session of an agent with its log. |
 
 
 Not in this repository: the model, the personal memory and conversations of the panel, raw logs, and the sources of the reference engine.
