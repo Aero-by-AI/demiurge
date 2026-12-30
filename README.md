@@ -29,7 +29,7 @@ Nothing is written to the model: its file is only read. [Connect your agent](#co
 
 You can go in by hand too. Switch a piece off in the middle of a conversation, change its strength, put in a circuit written in [Pulse Core](https://github.com/Aero-by-AI/pulse-core), a language made for this, and take it out again: the weights come back bit for bit.
 
-Underneath is an inference engine in C++, written from zero for the Qwen4 35B, whose sums give **the same bits** as gufo's CPU reference code on the same file ([what was compared](#at-a-glance)). It needs no graphics card, no llama.cpp and no gufo. And since it reads the model straight from the SSD, the computer you already have may be enough: it has run with 1 GB of memory.
+Underneath is an inference engine in C++, written from zero for the Qwen4 35B, whose sums give **the same bits** as gufo's CPU reference code on the same file, when both are compiled in the same way ([what was compared](#at-a-glance)). It needs no graphics card, no llama.cpp and no gufo. And since it reads the model straight from the SSD, the computer you already have may be enough: it has run with 1 GB of memory.
 
 > Qwen4 engine by Peasant Smith / Project Maya - https://github.com/mw00/project-maya
 > (for the parts in `direct_query/src/maya` and what `direct_query/ORIGEM-MAYA.md` lists)
@@ -83,6 +83,8 @@ Decode is with the weights already in memory. On an Intel notebook with 16 GB of
 | gufo on the graphics card | one prompt | not the same bits: same top 5 in the same order, gaps between the scores off by up to 0.21 |
 | llama.cpp, processor only | 9,180 positions in windows of 512 tokens, and 4,094 in windows of 4,096 | the same first word in 93.1% and 95.3%; mean KL 0.030 and 0.017 |
 | The unquantised model | top-1 agreement and KL | **not measured yet** |
+
+**Same bits holds for the same build.** In that comparison the engine and the reference were compiled by the same compiler on the same system. The engines that come compiled in `demiurge_kit/engine` were made elsewhere (g++ 13 on Ubuntu 24.04) and were not compared with the reference: on 3 of 4 tiny test models their state differs in some bits from the one of the same code compiled with gcc 16. We suspect the math library of the system, and did not prove it. How much it moves the scores of the Qwen4 was not measured. For exact work, compile it yourself and use one build for everything you compare.
 
 Zero different values means KL 0 and 100% top-1 agreement on what was compared. It says the engine follows that reference; it says nothing about what `Q8_0` loses against the unquantised model. The 24 tokens are too few to reach the attention indexer (it starts at 2,052 positions), which was compared with the reference on small models only.
 
@@ -160,7 +162,7 @@ What a LoRA has and a circuit does not have yet: years of use at scale. The circ
 - **To see inside an answer.** Ask which heads and experts chose a word, take them out and see if the answer changes, against pieces drawn at random.
 - **To change the model while it runs.** Switch a piece off, change its strength, apply an edit or a circuit, and take it out again. The file of the model is never written, and a hash proves the weights came back.
 - **To study memory.** How long each head really holds a word, which heads carry an old conversation, and how to put a conversation in the weights instead of in the context.
-- **To do research that needs exact numbers.** The sums follow the reference bit by bit (see [At a glance](#at-a-glance)), so a difference you measure comes from your change and not from the engine.
+- **To do research that needs exact numbers.** The sums follow the reference bit by bit (see [At a glance](#at-a-glance)), so a difference you measure comes from your change and not from the engine, as long as both runs use the same build.
 
 - **To debug another engine.** Demiurge works beside the engine you already use (gufo, llama.cpp): it follows gufo's CPU reference code and says what every layer should have given, and its parts go into that engine. See [Beside gufo and llama.cpp](#beside-gufo-and-llamacpp).
 
@@ -283,7 +285,7 @@ Open the page and give the path of the `.gguf`: it is asked the first time. Then
 
 Settings by environment: `CONTEXT=65536` (tokens of the conversation; 32,768 if not set), `BIND=0.0.0.0 HOSTS="name"` to serve other computers, `ENGINE=/path/demiurge` to choose the engine yourself, `TAIL=0` to wake with the circuit alone, `MOST_MEMORIES=3` to try more memories in one conversation. `sh start.sh 8300` changes the port.
 
-There are engines already compiled in `demiurge_kit/engine` (Linux, x86-64), made on Ubuntu 24.04. To try them without compiling: `chmod +x demiurge_kit/engine/*/demiurge`, with `libgomp` installed (`apt install libgomp1`). They need a C library of 2.38 or later (Ubuntu 24.04, Fedora 39, Debian 13); in an older system run `build.sh`, which also puts the C library beside each engine.
+There are engines already compiled in `demiurge_kit/engine` (Linux, x86-64), made on Ubuntu 24.04. To try them without compiling: `chmod +x demiurge_kit/engine/*/demiurge`, with `libgomp` installed (`apt install libgomp1`). They need a C library of 2.38 or later (Ubuntu 24.04, Fedora 39, Debian 13); in an older system run `build.sh`, which also puts the C library beside each engine. Their last bits can differ from those of an engine you compile ([why](#at-a-glance)).
 
 ### 2. The engine alone
 
@@ -337,7 +339,7 @@ By hand: `python3 direct_query/tools/make_tiny.py FOLDER` makes the models, and 
 | | What | Where |
 |---|---|---|
 | **Answers from the disk** | Reads only the experts the router asks for, each one once, straight from the SSD. The model never has to fit in memory. | `ExpertStream.h`, `ExpertCache.h`, `Block.h` |
-| **Same bits** | The order of every sum and every rounding is that of the reference (gufo's CPU code). Checked value by value, not by tolerance. | `Ops.h`, `Step.h`, `FewColumns.h`, `tests/` |
+| **Same bits** | The order of every sum and every rounding is that of the reference (gufo's CPU code). Checked value by value, not by tolerance, with both compiled in the same way. | `Ops.h`, `Step.h`, `FewColumns.h`, `tests/` |
 | **Guess and check** | A cheap guesser proposes the next words, the model checks them in one block. The answer is the one of the model alone; the guesser only decides how fast it comes. | `Predict.h`, `Draft.h` |
 | **Whole vocabulary in 2 bits** | The best word among all of them without reading the whole output matrix. Works in any language. | `SmallOutput.h` |
 | **Reading kept on the SSD** | A text already read is not read again: the next question that starts the same way goes on from the file, compressed and used without decompressing. | `Reading.h` |
