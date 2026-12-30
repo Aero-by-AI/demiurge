@@ -128,6 +128,24 @@ The price on everything else was a mean KL of **0.010** over 300 points of Wikip
 
 So the lock was not a missing fact, and opening it did not need a big change. It needed the right place. That measurement was made on the graphics card with [live-weights](https://github.com/Aero-by-AI/live-weights), where its limits are written (it made one other answer worse); the engine on the disk has not repeated it yet.
 
+### How is a circuit different from a LoRA?
+
+Both change what the model does without retraining it whole, and both can be kept apart from the file of the model. The difference is where the change comes from, where it lands and how long it stays.
+
+| | LoRA | Circuit |
+|---|---|---|
+| Where it comes from | Training: gradient steps over many examples | Written in Pulse Core, or worked out by the engine from one conversation. No dataset of examples |
+| Where it lands | Whole matrices, as a low-rank update, usually in every layer | Pieces with an address: this head, this expert, this layer |
+| What is inside | One learned update that nobody reads | Named steps: take a piece out, make it stronger, push a direction |
+| When it goes in | When the model is loaded, or merged for good | With the model open, between two answers, while the conversation goes on |
+| How long it stays | On for every word | As long as it is wanted. A memory circuit fires once and leaves |
+| How it is judged | By the results on a test set | Against draws of other pieces of the same size |
+| What it is good for | Teaching a new style or a new task | One behaviour or one memory, aimed |
+
+By its shape alone, a LoRA of rank 1 on a single matrix is close to a circuit. What separates the two is the origin, training against writing, and the going in and out while the model runs.
+
+What a LoRA has and a circuit does not have yet: years of use at scale. The circuits here ran in small trials on one model, and it is not proved that a circuit of weights corrects a wrong answer ([Where it stands](#where-it-stands)).
+
 ## What it is for
 
 - **To run a 35B model on a computer that can not hold it.** No graphics card and little memory: the weights stay on the SSD and only what each word needs is read. It ran with a limit of 1 GB of memory, and on a 16 GB notebook inside WSL, which gives it 7.6 GB.
