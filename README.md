@@ -16,6 +16,8 @@ Tell your agent: *"Find out why Qwen4 chose that word. Then try to prove yoursel
 <p align="center"><img src="docs/agent-debugs-qwen4.gif" alt="An AI agent asks why Qwen4 answered Ankara. It traces 52,441 pieces, suspects three experts, takes each out and clears one of them. Without the other two, the lead of Ankara over Istanbul falls from 14.8 to 6.3; five random pairs leave it at 15.3 to 16.2. Without 16 pieces the lead is 0.3 and the model still says Ankara." width="100%"></p>
 <p align="center"><sub>A real session, drawn from <a href="docs/agent-session.jsonl">its log</a>. One question, picked from 12 for its large drop; only the next word was tested. The answer got weaker, it did not change.</sub></p>
 
+<p align="center"><img src="docs/architecture.svg" alt="Architecture of Demiurge: a question enters by the panel, MCP, a program or a tool; the engine goes on from a kept reading, guesses words ahead and checks them in one pass through 40 layers; each layer mixes 4 streams, runs a linear memory or full attention, and 8 of 256 experts read from the SSD; sockets on every head and expert are where the tools look inside and where changes go in and out" width="100%"></p>
+
 **Demiurge** gives it the tools to do that, over MCP, on a real 35B model:
 
 1. **It listens.** The agent gives Qwen4 a text and sees the next words it is considering.
