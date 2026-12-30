@@ -2,24 +2,24 @@
 import json, re
 import make_probes as M, talks
 
-REQUEST = """Abaixo estão anotações que você vai guardar na memória. Depois elas serão apagadas, e alguém vai fazer perguntas. Escreva perguntas para treinar essa memória.
+REQUEST = """Below are notes that you will keep in your memory. Later they will be erased, and somebody will ask questions. Write questions to train this memory.
 
-Passe por TODOS os fatos das anotações, um por um, na ordem, até no máximo 9 fatos: cada nome, número, data, lugar, motivo e proibição. Para cada fato escreva 5 linhas, cada uma no formato
-FATO|LINHA|PERGUNTA|RESPOSTA
+Go through ALL the facts of the notes, one by one, in order, up to 9 facts at most: each name, number, date, place, reason and prohibition. For each fact write 5 lines, each one in the format
+FACT|LINE|QUESTION|ANSWER
 
-As cinco perguntas são sobre O MESMO fato, escritas de jeitos bem diferentes, e têm A MESMA resposta. A resposta é curta, de até 10 palavras. A pergunta não pode conter a resposta. Escreva tudo em %s. Só as linhas, sem título e sem comentário.
+The five questions are about THE SAME fact, written in very different ways, and have THE SAME answer. The answer is short, up to 10 words. The question must not contain the answer. Write everything in %s. Only the lines, with no title and no comment.
 
-Exemplo de um fato, de outras anotações:
-1|1|Onde a Marta escondeu a chave?|A chave está dentro do relógio da sala.
-1|2|Preciso abrir a porta e a Marta saiu. Onde eu procuro?|Dentro do relógio da sala.
-1|3|Qual objeto da casa serviu de esconderijo para a chave?|O relógio da sala.
-1|4|A chave da casa foi guardada em que lugar?|Dentro do relógio da sala.
-1|5|Me lembra: a Marta deixou a chave com quem ou onde?|Dentro do relógio da sala.
+Example of one fact, from other notes:
+1|1|Where did Martha hide the key?|The key is inside the living room clock.
+1|2|I need to open the door and Martha is out. Where do I look?|Inside the living room clock.
+1|3|Which object in the house was the hiding place of the key?|The living room clock.
+1|4|In what place was the house key put away?|Inside the living room clock.
+1|5|Remind me: who or where did Martha leave the key with?|Inside the living room clock.
 
-Anotações:
+Notes:
 %s"""
 
-def request(t): return M.chat("Responda exatamente no formato pedido.", REQUEST % (M.TONGUES[t[1]], t[2]), "").split("<|im_start|>assistant")[0] + M.turn("x").split("x<|im_end|>\n")[-1]
+def request(t): return M.chat("Answer exactly in the format requested.", REQUEST % (M.TONGUES[t[1]], t[2]), "").split("<|im_start|>assistant")[0] + M.turn("x").split("x<|im_end|>\n")[-1]
 flat = lambda s: re.sub(r"\W+", " ", s.lower()).strip()
 
 def read(text, t):
@@ -38,7 +38,7 @@ def common(a, b):
 
 def lines(C, rows, words=None):
     """`probe` orders. words: a text to learn from instead of the questions (control)."""
-    start = common(C.encode(M.turn("Azul")), C.encode(M.turn("7 x"))); out = []
+    start = common(C.encode(M.turn("Blue")), C.encode(M.turn("7 x"))); out = []
     def add(kind, fold, q, a):
         head, whole = C.encode(M.turn(q)), C.encode(M.turn(q) + a + "<|im_end|>"); out.append(f"probe {kind} {fold} {start} {len(head) - 1} {' '.join(map(str, whole))}")
     if words is None:

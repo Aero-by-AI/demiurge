@@ -6,32 +6,32 @@ import json, pathlib, re, sys
 import talks, tokenizer
 
 HERE = pathlib.Path(__file__).resolve().parent
-SYSTEM = {"pt": "Responda em português, direto e curto.", "en": "Answer in English, short and to the point.", "es": "Responde en español, breve y directo.", "de": "Antworte auf Deutsch, kurz und direkt."}
-TONGUES = {"pt": "português", "en": "inglês", "es": "espanhol", "de": "alemão"}
+SYSTEM = {"same": "Answer in the language of the user, short and to the point.", "pt": "Responda em português, direto e curto.", "en": "Answer in English, short and to the point.", "es": "Responde en español, breve y directo.", "de": "Antworte auf Deutsch, kurz und direkt."}
+TONGUES = {"same": "the language of the notes", "pt": "Portuguese", "en": "English", "es": "Spanish", "de": "German"}
 WANTED = {**{str(k): ("fit", k - 1) for k in range(1, 5)}, "5": ("check", 0), "6": ("check", 1), "X": ("near", 0), "Y": ("near", 1), "7": ("near", 0), "8": ("near", 1)}
 FACTS = 4
 
-REQUEST = """Abaixo estão anotações que você vai guardar na memória. Depois elas serão apagadas, e alguém vai fazer perguntas. Escreva perguntas para treinar essa memória.
+REQUEST = """Below are notes that you will keep in your memory. Later they will be erased, and somebody will ask questions. Write questions to train this memory.
 
-Escolha %d fatos diferentes das anotações. Para cada fato escreva 8 linhas, cada uma no formato
-FATO|LINHA|PERGUNTA|RESPOSTA
+Choose %d different facts from the notes. For each fact write 8 lines, each one in the format
+FACT|LINE|QUESTION|ANSWER
 
-Linhas 1 a 6: seis perguntas sobre O MESMO fato, escritas de jeitos bem diferentes. As seis têm de ter A MESMA resposta, com a mesma informação.
-Linhas X e Y: duas perguntas parecidas com essas, mas sobre outra coisa das anotações, com outra resposta.
+Lines 1 to 6: six questions about THE SAME fact, written in very different ways. All six must have THE SAME answer, with the same information.
+Lines X and Y: two questions like these, but about something else in the notes, with another answer.
 
-A resposta é uma frase curta e completa, de até 14 palavras. A pergunta não pode conter a resposta. Só pergunte o que as anotações respondem. Escreva tudo em %s. Só as %d linhas, sem título e sem comentário.
+The answer is a short, complete sentence, up to 14 words. The question must not contain the answer. Only ask what the notes answer. Write everything in %s. Only the %d lines, with no title and no comment.
 
-Exemplo de um fato, de outras anotações:
-1|1|Onde a Marta escondeu a chave?|A chave está dentro do relógio da sala.
-1|2|Preciso abrir a porta e a Marta saiu. Onde eu procuro?|Procure a chave dentro do relógio da sala.
-1|3|Qual objeto da casa serviu de esconderijo para a chave?|Foi o relógio da sala que serviu de esconderijo.
-1|4|Se alguém abrisse o esconderijo da Marta, que móvel estaria abrindo?|Estaria abrindo o relógio da sala.
-1|5|A chave da casa foi guardada em que lugar?|Ela foi guardada dentro do relógio da sala.
-1|6|Me lembra: a Marta deixou a chave com quem ou onde?|Ela deixou a chave dentro do relógio da sala.
-1|X|Onde o João deixou a carteira?|O João deixou a carteira na gaveta do escritório.
-1|Y|Quem escondeu a chave?|Quem escondeu a chave foi a Marta.
+Example of one fact, from other notes:
+1|1|Where did Martha hide the key?|The key is inside the living room clock.
+1|2|I need to open the door and Martha is out. Where do I look?|Look for the key inside the living room clock.
+1|3|Which object in the house was the hiding place of the key?|The living room clock was the hiding place.
+1|4|If somebody opened Martha's hiding place, what would they be opening?|They would be opening the living room clock.
+1|5|In what place was the house key put away?|It was put away inside the living room clock.
+1|6|Remind me: who or where did Martha leave the key with?|She left the key inside the living room clock.
+1|X|Where did John leave his wallet?|John left his wallet in the office drawer.
+1|Y|Who hid the key?|Martha hid the key.
 
-Anotações:
+Notes:
 %s"""
 
 GUARDS = [  # Other subjects: the change should add nothing. The first half is learned from; the other only measures.
@@ -85,7 +85,7 @@ class Cutter:
 def ask(cutter):
     (HERE / "ask").mkdir(exist_ok=True)
     for name, tongue, said, _ in talks.TALKS:
-        text = "<|im_start|>system\nVocê segue o formato pedido à risca.<|im_end|>\n" + turn(REQUEST % (FACTS, TONGUES[tongue], FACTS * 8, said))
+        text = "<|im_start|>system\nYou follow the requested format exactly.<|im_end|>\n" + turn(REQUEST % (FACTS, TONGUES[tongue], FACTS * 8, said))
         (HERE / "ask" / (name + ".txt")).write_text(" ".join(map(str, cutter.encode(text))) + "\n")
     (HERE / "ask" / "end").write_text(str(cutter.whole["<|im_end|>"]) + "\n")
 

@@ -33,7 +33,7 @@ def pick():
     if os.environ.get("ENGINE"): return [os.environ["ENGINE"]]
     for folder in builds():
         if try_out(folder): return command(folder)
-    raise RuntimeError(f"não há Demiurgo compilado que rode neste computador ({platform.system()}, {platform.machine()}). Ele pede um processador com AVX2.")
+    raise RuntimeError(f"there is no compiled Demiurge that runs on this computer ({platform.system()}, {platform.machine()}). It needs a processor with AVX2.")
 
 def cores():
     """One thread per strong core, 16 at most."""

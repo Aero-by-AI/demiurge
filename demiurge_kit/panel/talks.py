@@ -1,6 +1,6 @@
 """The talks and questions of card_heads: each fact is only in the old part. A question passes when every pattern of one of its lists is in the answer."""
 
-OK = {"pt": "Entendi, guardei tudo.", "en": "Understood, I have noted everything.", "es": "Entendido, lo he anotado todo.", "de": "Verstanden, ich habe alles notiert."}
+OK = {"same": "Understood, I have noted everything.", "pt": "Entendi, guardei tudo.", "en": "Understood, I have noted everything.", "es": "Entendido, lo he anotado todo.", "de": "Verstanden, ich habe alles notiert."}
 
 TALKS = [
     ("viagem", "pt", "Vou te contar os planos da nossa viagem. Saímos no dia 14 de março, de ônibus, do terminal de Campinas, plataforma 27. A pousada se chama Casa do Tamanduá e fica em Paraty. Quem vai dirigir na volta é a Renata, porque o Paulo quebrou o pulso. O passeio de barco custa 180 reais por pessoa e precisa ser pago em dinheiro. A Lívia é alérgica a camarão, então o jantar de sábado vai ser numa pizzaria. Levamos também o cachorro, um vira-lata chamado Farofa.",

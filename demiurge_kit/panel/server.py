@@ -22,7 +22,7 @@ def read_shape(name):
         for _ in range(4):
             words = f.readline().split()
             if words[:2] == ["#", "fires"]: return dict(slots=int(words[2]), symbol=int(words[3]))
-    raise ValueError("esse arquivo não é de uma memória")
+    raise ValueError("this file is not a memory")
 
 def hold_read_ahead(model):
     """128 KB while we run, if we may: with a larger one each miss pushes out what the next token needs."""
@@ -60,7 +60,7 @@ class Chat:
             self.save()
         except OSError as error:
             self.messages.append(dict(role="tool", name="", args={}, wrong=True,
-                                      text=f"A conversa está em memória, mas houve um erro ao salvar: {error}"))
+                                      text=f"The conversation is in memory, but saving it failed: {error}"))
         finally:
             self.tell(state="ready")
 
@@ -68,13 +68,13 @@ class Chat:
         """The first time, the page asks where the model is. It is not part of the tool."""
         path = path.strip().strip('"')
         with self.change:
-            if self.state not in ("nomodel", "broken"): return "O modelo já está aberto."
-            if not os.path.isfile(path): return "Não achei esse arquivo."
+            if self.state not in ("nomodel", "broken"): return "The model is already open."
+            if not os.path.isfile(path): return "File not found."
             with open(path, "rb") as f:
-                if f.read(4) != b"GGUF": return "Esse arquivo não é um GGUF."
+                if f.read(4) != b"GGUF": return "This file is not a GGUF."
             previous = self.state, self.problem; self.state, self.problem = "opening", ""
         try: SETTINGS.write_text(json.dumps(dict(read_settings(), model=path), ensure_ascii=False), "utf-8")
-        except OSError as e: self.tell(state=previous[0], problem=previous[1]); return f"Não consegui guardar o caminho do modelo em {SETTINGS}: {e}"  # Back to where it was: the page asks again.
+        except OSError as e: self.tell(state=previous[0], problem=previous[1]); return f"Could not save the path of the model in {SETTINGS}: {e}"  # Back to where it was: the page asks again.
         self.tell(); threading.Thread(target=self.begin, args=(path,), daemon=True).start()
 
     def begin(self, chosen=""):
@@ -111,8 +111,8 @@ class Chat:
 
     def fire(self):
         got = self.order(f"fire memory/{self.memory['name']}.fire")
-        if got["event"] != "fire": raise ValueError("a memória não entrou: " + str(got.get("error")))
-        if not got["weights_same"]: raise ValueError("os pesos não voltaram iguais depois do disparo")
+        if got["event"] != "fire": raise ValueError("the memory did not go in: " + str(got.get("error")))
+        if not got["weights_same"]: raise ValueError("the weights did not come back the same after firing")
         self.memory["seconds"] = got["seconds"]
 
     def warm(self):
@@ -138,67 +138,68 @@ class Chat:
     def order(self, text):
         """An order to the engine that is answered in one line."""
         self.engine.stdin.write(text + "\n"); self.engine.stdin.flush()
-        return json.loads(self.engine.stdout.readline() or '{"event":"error","error":"o motor fechou"}')
+        return json.loads(self.engine.stdout.readline() or '{"event":"error","error":"the engine closed"}')
 
-    KINDS = {"cabeca": "head", "cabeça": "head", "especialista": "expert", "comum": "shared"}
+    KINDS = {"cabeca": "head", "cabeça": "head", "especialista": "expert", "comum": "shared"}  # The Portuguese words of the first version still work.
+    OLD = {"/peca": "/plug", "/injetar": "/inject", "/remover": "/remove", "/lembrar": "/remember", "/esquecer": "/forget", "/gravar": "/record"}
     def plug(self, text):
-        """`/peca`, typed by the user: strength of a head or of an expert, straight in the engine. The model is not told."""
+        """`/plug`, typed by the user: strength of a head or of an expert, straight in the engine. The model is not told."""
         words = text.split()[1:]
         with self.change:
-            if self.state != "ready": return "O Demiurgo ainda está ocupado."
+            if self.state != "ready": return "Demiurge is still busy."
             self.state = "tool"
         try:
             if not words: got = self.order("plugs")
-            elif words == ["tirar"]: got = self.order("unplug")
+            elif words in (["off"], ["tirar"]): got = self.order("unplug")
             else: got = self.order("plug " + " ".join([self.KINDS.get(words[0], words[0]), *words[1:]]).replace(",", "."))
-            if got["event"] != "plugs": return "Use: /peca cabeca CAMADA NUMERO FORCA, /peca especialista CAMADA NUMERO FORCA, /peca comum CAMADA FORCA, /peca tirar ou /peca. (" + str(got.get("error")) + ")"
+            if got["event"] != "plugs": return "Use: /plug head LAYER NUMBER STRENGTH, /plug expert LAYER NUMBER STRENGTH, /plug shared LAYER STRENGTH, /plug off, or /plug. (" + str(got.get("error")) + ")"
             self.plugs = got["plugs"]
-            said = "Ligado: " + "; ".join(self.plugs) + ". Vale das próximas palavras em diante." if self.plugs else "Nenhuma peça mexida. Se alguma estava, a conversa é relida do começo na próxima mensagem."
+            said = "Plugged: " + "; ".join(self.plugs) + ". In effect from the next words on." if self.plugs else "No piece is changed. If one was, the conversation is read again from the start at the next message."
             self.messages.append(dict(role="tool", name="", args={}, text=said, wrong=False)); self.save()
         except (OSError, ValueError) as e: self.restart(); return f"{type(e).__name__}: {e}"
         finally: self.tell(state="ready")
 
-    def names(self): return sorted(p.relative_to(MEMORIES).with_suffix("").as_posix() for p in MEMORIES.rglob("*.fire"))  # With the ones made by sleeping: sono/MMDD-HHMMSS.
+    def names(self): return sorted(p.relative_to(MEMORIES).with_suffix("").as_posix() for p in MEMORIES.rglob("*.fire"))  # With the ones made by sleeping: sleep/MMDD-HHMMSS (sono/ in the first version).
 
     def put_circuit(self, text):
-        """`/injetar NAME` and `/remover [NAME]`, typed by the user: a circuit of Pulse goes into the model that is running, or comes out. The model is not told."""
-        order, *rest = text.split(maxsplit=1); name = rest[0].strip().removesuffix(".circuit") if rest else ""; puts = order == "/injetar"
+        """`/inject NAME` and `/remove [NAME]`, typed by the user: a circuit of Pulse goes into the model that is running, or comes out. The model is not told."""
+        order, *rest = text.split(maxsplit=1); name = rest[0].strip().removesuffix(".circuit") if rest else ""; puts = order == "/inject"
         with self.change:
-            if self.state != "ready": return "O Demiurgo ainda está ocupado."
+            if self.state != "ready": return "Demiurge is still busy."
             self.state = "tool"
         try:
             kept = sorted(p.stem for p in CIRCUITS.glob("*.circuit")); found = next((k for k in (kept if puts else self.circuits) if k.casefold() == name.casefold()), None)
-            inside = "Dentro agora: " + (", ".join(self.circuits) or "nenhum") + "."
-            if puts and not name: said = "Circuitos guardados: " + (", ".join(kept) or "nenhum") + ". " + inside + " Use /injetar NOME e /remover NOME."
-            elif puts and not found: return f"Não há circuito chamado {name}. Guardados: " + (", ".join(kept) or "nenhum") + "."
-            elif puts and found in self.circuits: return f"{found} já está dentro."
-            elif not puts and not self.circuits: return "Nenhum circuito dentro."
-            elif not puts and name and not found: return f"{name} não está dentro. " + inside
+            inside = "In the model now: " + (", ".join(self.circuits) or "none") + "."
+            if puts and not name: said = "Circuits kept: " + (", ".join(kept) or "none") + ". " + inside + " Use /inject NAME and /remove NAME."
+            elif puts and not found: return f"There is no circuit called {name}. Kept: " + (", ".join(kept) or "none") + "."
+            elif puts and found in self.circuits: return f"{found} is already in."
+            elif not puts and not self.circuits: return "No circuit is in."
+            elif not puts and name and not found: return f"{name} is not in. " + inside
             elif puts:
                 before = [c["name"] for c in self.order("circuits")["circuits"]]; got = self.order(f"pulse circuits/{found}.circuit")
-                if got["event"] != "circuits": return f"{found} não entrou: {got.get('error')}"
+                if got["event"] != "circuits": return f"{found} did not go in: {got.get('error')}"
                 new = [c for c in got["circuits"] if c["name"] not in before]; self.circuits[found] = [c["name"] for c in new]
-                does = [(sum(c[k] for c in new), what) for k, what in (("weights", "mudanças nos pesos"), ("always", "peças com outra força"), ("last_word", "peças mudadas só na última palavra da pergunta"), ("rules", "regras durante a resposta"))]
-                said = f"Injetado: {found} ({', '.join(f'{what}: {n}' for n, what in does if n)}). Vale das próximas palavras em diante, até /remover {found}."
+                does = [(sum(c[k] for c in new), what) for k, what in (("weights", "changes in the weights"), ("always", "pieces with another strength"), ("last_word", "pieces changed only on the last word of the question"), ("rules", "rules during the answer"))]
+                said = f"Injected: {found} ({', '.join(f'{what}: {n}' for n, what in does if n)}). In effect from the next words on, until /remove {found}."
             else:
                 gone = [found] if name else list(self.circuits)
                 for g in gone:
                     for c in self.circuits.pop(g):
                         got = self.order("unpulse " + c)
                         if got["event"] != "circuits": raise ValueError(got.get("error"))
-                said = "Removido: " + ", ".join(gone) + "." + (" Os pesos voltaram ao original." if not self.circuits else " Continua dentro: " + ", ".join(self.circuits) + ".") + " O que a conversa já leu com ele continua lido."
+                said = "Removed: " + ", ".join(gone) + "." + (" The weights are back to the original." if not self.circuits else " Still in: " + ", ".join(self.circuits) + ".") + " What the conversation has already read with it stays read."
             self.messages.append(dict(role="tool", name="", args={}, text=said, wrong=False)); self.save()
         except (OSError, ValueError, KeyError) as e: self.restart(); return f"{type(e).__name__}: {e}"
         finally: self.tell(state="ready")
 
     def circuit(self, text):
-        """`/lembrar NAME`: a new conversation that starts with a memory: it goes in, fires once and goes out. `/esquecer`: a new conversation with none. `/gravar NAME TEXT`: a text becomes a memory."""
+        """`/remember NAME`: a new conversation that starts with a memory: it goes in, fires once and goes out. `/forget`: a new conversation with none. `/record NAME TEXT`: a text becomes a memory."""
         order, _, rest = text.partition(" "); rest = rest.strip(); name, _, body = rest.partition(" "); body = " ".join(body.split())
-        if order == "/lembrar" and name not in self.names(): return "Memórias guardadas: " + (", ".join(self.names()) or "nenhuma") + ". Use /lembrar NOME."
-        if order == "/gravar" and (not re.fullmatch(r"[A-Za-z0-9_-]{1,40}", name) or len(body) < 20): return "Use: /gravar NOME TEXTO. O nome só com letras e números, e o texto com os fatos."
-        if order == "/gravar" and name in self.names(): return f"Já existe uma memória chamada {name}. Escolha outro nome."
+        if order == "/remember" and name not in self.names(): return "Memories kept: " + (", ".join(self.names()) or "none") + ". Use /remember NAME."
+        if order == "/record" and (not re.fullmatch(r"[A-Za-z0-9_-]{1,40}", name) or len(body) < 20): return "Use: /record NAME TEXT. The name has only letters and numbers, and the text has the facts."
+        if order == "/record" and name in self.names(): return f"There is already a memory called {name}. Choose another name."
         with self.change:
-            if self.state != "ready": return "O Demiurgo ainda está ocupado."
+            if self.state != "ready": return "Demiurge is still busy."
             self.state = "tool"
         self.tell(state="tool"); threading.Thread(target=self.change_memory, args=(order, name, body), daemon=True).start()
 
@@ -208,17 +209,17 @@ class Chat:
         previous = self.messages, self.ids, self.memory, self.asleep, self.slept, self.facts
         try:
             self.messages, self.ids, self.memory = [note], [], None; self.asleep, self.slept, self.facts = None, 0, []
-            if order == "/gravar": tell(f"Gravando {name}…"); self.record(name, body, tell)
-            if order == "/esquecer": self.order("eject"); tell("Sem memória. O contexto está vazio.")
+            if order == "/record": tell(f"Recording {name}…"); self.record(name, body, tell)
+            if order == "/forget": self.order("eject"); tell("No memory. The context is empty.")
             else:
-                said = note["text"] + " " if order == "/gravar" else ""; tell(said + f"Disparando {name}…"); self.order("eject")
+                said = note["text"] + " " if order == "/record" else ""; tell(said + f"Firing {name}…"); self.order("eject")
                 talk = MEMORIES / f"{name}.json"; told = json.loads(talk.read_text("utf-8")) if talk.exists() else {}; self.facts = told.get("facts", [])  # A slept talk brings its facts, for the next sleep.
                 self.memory = dict(name=name, **read_shape(name)); began = time.time(); self.ids = self.symbols() + (self.first if told.get("system") else []); self.fire()  # system: solved to be followed by the system turn.
-                tell(said + f"Memória {name}: o circuito entrou nos pesos, disparou uma vez e saiu em {time.time() - began:.0f} s. Os pesos voltaram iguais. O contexto tem {len(self.ids)} posições e nenhuma palavra do texto.")
+                tell(said + f"Memory {name}: the circuit went into the weights, fired once and came out in {time.time() - began:.0f} s. The weights are the same as before. The context has {len(self.ids)} positions and not one word of the text.")
             self.save()
         except Exception as e:
             self.messages, self.ids, self.memory, self.asleep, self.slept, self.facts = previous
-            note.update(wrong=True, text=f"Não deu certo: {e}")
+            note.update(wrong=True, text=f"It did not work: {e}")
             self.messages.append(note)
             self.restart()
         finally: self.tell(state="ready")
@@ -226,19 +227,19 @@ class Chat:
     def rest(self, wake):
         """Sleep: the conversation becomes a circuit and leaves the context. Wake: the circuit goes in, fires once and goes out, and she goes on from there."""
         with self.change:
-            if self.state != "ready": return "O Demiurgo ainda está ocupado."
-            if wake and not self.asleep: return "Ela já está acordada."
-            if not wake and self.asleep: return "Ela já está dormindo."
-            if not wake and not any(m["role"] == "user" for m in self.messages[self.slept:]): return "Converse com ela antes de mandar dormir."
+            if self.state != "ready": return "Demiurge is still busy."
+            if wake and not self.asleep: return "It is already awake."
+            if not wake and self.asleep: return "It is already asleep."
+            if not wake and not any(m["role"] == "user" for m in self.messages[self.slept:]): return "Talk to it before you send it to sleep."
             self.state = "tool"
         self.tell(); threading.Thread(target=self.wake_up if wake else self.fall_asleep, daemon=True).start()
 
     def wake_up(self):
-        note = dict(role="tool", name="", args={}, text="Acordando: o circuito está entrando…", wrong=False); self.messages.append(note); self.tell()
+        note = dict(role="tool", name="", args={}, text="Waking up: the circuit is going in…", wrong=False); self.messages.append(note); self.tell()
         try:
             self.demand("eject"); self.memory = self.asleep; self.ids = self.symbols(); began = time.time(); self.fire(); self.asleep = None; self.slept = len(self.messages)
-            note["text"] = f"Acordou. O circuito entrou nos pesos, disparou uma vez e saiu em {time.time() - began:.0f} s. O contexto dela tem {len(self.ids)} posições; o texto da conversa acima não está nele."
-        except Exception as e: self.asleep = self.asleep or self.memory; self.memory, self.ids = None, []; note.update(wrong=True, text=f"Não acordou: {e}. O circuito continua guardado."); self.restart()
+            note["text"] = f"Awake. The circuit went into the weights, fired once and came out in {time.time() - began:.0f} s. The context has {len(self.ids)} positions; the text of the conversation above is not in it."
+        except Exception as e: self.asleep = self.asleep or self.memory; self.memory, self.ids = None, []; note.update(wrong=True, text=f"It did not wake up: {e}. The circuit is still kept."); self.restart()
         self.save_and_finish()
 
     def demand(self, text):
@@ -250,38 +251,38 @@ class Chat:
         began = time.time(); talk = self.messages[self.slept:]; used = len(self.ids); note = dict(role="tool", name="", args={}, text="", wrong=False); self.messages.append(note)
         def tell(text): note["text"] = text; self.tell()
         try:
-            (MEMORIES / "sono").mkdir(parents=True, exist_ok=True)
+            (MEMORIES / "sleep").mkdir(parents=True, exist_ok=True)
             import make_probes, dream
-            if not hasattr(self, "cutter"): tell("Indo dormir…"); self.cutter = make_probes.Cutter(self.model)
+            if not hasattr(self, "cutter"): tell("Going to sleep…"); self.cutter = make_probes.Cutter(self.model)
             C = self.cutter; turn = lambda q: C.encode(make_probes.turn(q)); text = lambda ids: C.decode([i for i in ids if i != self.end]).strip()
             held = self.demand("held")["ids"]
             if held != self.ids[:len(held)] or len(held) < len(self.ids) - 3:  # The engine opened again meanwhile.
-                tell("Indo dormir: relendo a conversa."); self.demand("eject"); self.remember(self.ids); self.write_all(self.ids[:-1], 1)
+                tell("Going to sleep: reading the conversation again."); self.demand("eject"); self.remember(self.ids); self.write_all(self.ids[:-1], 1)
             parts = dream.stretches(talk); new = []
             for k, part in enumerate(parts):  # The conversation moves aside, she writes the questions of one part, and it comes back.
-                tell(f"Dormindo, passo 1 de 3: ela repassa a conversa ({k + 1} de {len(parts)}).")
+                tell(f"Sleeping, step 1 of 3: the model goes over the conversation ({k + 1} of {len(parts)}).")
                 asked, most = dream.request(part); self.demand("aside"); made = self.write_all(C.encode(asked), most); self.demand("aside end"); new += dream.read(text(made))
-            if not new: print("dream:", repr(text(made)[:1500]), flush=True); raise ValueError("ela não achou fatos para guardar nessa conversa")
-            tell(f"Dormindo, passo 2 de 3: {len(new)} fatos novos" + (f", {len(self.facts)} de antes" if self.facts else "") + "; ela confere com a conversa inteira.")
+            if not new: print("dream:", repr(text(made)[:1500]), flush=True); raise ValueError("the model found no facts to keep in this conversation")
+            tell(f"Sleeping, step 2 of 3: {len(new)} new facts" + (f", {len(self.facts)} from before" if self.facts else "") + "; the model checks them against the whole conversation.")
             facts = [dict(f) for f in self.facts] + new
             if self.facts or len(parts) > 1:  # What changed later in the talk: the answer is asked again, with all of it in view.
                 self.demand("probes clear")
                 for f in facts: self.demand(dream.probe(C, "fit", 0, f["asks"][0], f["answer"]))
                 scores = self.demand("probes score " + " ".join(map(str, range(len(facts)))))["scores"]; self.demand("mark")
                 for i, (f, s) in enumerate(zip(facts, scores)):
-                    if i < len(self.facts) or s < -1.5: again = self.write_all(self.ids + turn(f"{f['asks'][0]}\nSua anotação era: {f['answer']}\nSe algo mudou na nossa conversa, escreva a anotação corrigida. Se não mudou, repita igual. Mantenha os nomes. Só a anotação, sem mais nada."), 50); self.demand("back"); f["answer"] = text(again) or f["answer"]
+                    if i < len(self.facts) or s < -1.5: again = self.write_all(self.ids + turn(f"{f['asks'][0]}\nYour note was: {f['answer']}\nIf something changed in our conversation, write the corrected note. If nothing changed, repeat it as it is. Keep the names and the language. Only the note, nothing else."), 50); self.demand("back"); f["answer"] = text(again) or f["answer"]
             self.demand("mark"); own = []
             for q in dream.OPENERS: own.append((q, self.write_all(self.ids + turn(q), 60))); self.demand("back")
             self.demand("probes clear")
             for i, f in enumerate(facts):
                 for w, q in enumerate(f["asks"]): self.demand(dream.probe(C, "check" if i % 4 == 3 and w == 2 else "fit", w, q, f["answer"]))
             for q, made in own: self.demand(dream.probe(C, "fit", 3, q, made))
-            tell("Dormindo, passo 3 de 3: calculando os apertos e solturas dos pesos.")
-            name = f"sono/{time.strftime('%m%d-%H%M%S')}"; got = self.demand(f"kindle memory/{name}.fire slots=32")
+            tell("Sleeping, step 3 of 3: working out the change of the weights.")
+            name = f"sleep/{time.strftime('%m%d-%H%M%S')}"; got = self.demand(f"kindle memory/{name}.fire slots=32")
             (MEMORIES / f"{name}.json").write_text(json.dumps(dict(messages=self.messages[:-1], ids=self.ids, memory=self.memory, facts=facts), ensure_ascii=False), "utf-8")  # To go back; never read when she wakes.
             self.demand("eject"); self.asleep, self.memory, self.ids, self.facts = dict(name=name, slots=32, symbol=32), None, [], facts
-            tell(f"Dormiu. A conversa ({used} posições) virou um circuito de {got['bytes'] / 1e6:.1f} MB, em {time.time() - began:.0f} s. O contexto está vazio. Pode desligar; ela lembra ao acordar.")
-        except Exception as e: note.update(wrong=True, text=f"Não dormiu: {e}. A conversa continua como estava."); self.restart()
+            tell(f"Asleep. The conversation ({used} positions) became a circuit of {got['bytes'] / 1e6:.1f} MB, in {time.time() - began:.0f} s. The context is empty. You can switch it off; it remembers when it wakes up.")
+        except Exception as e: note.update(wrong=True, text=f"It did not fall asleep: {e}. The conversation is as it was."); self.restart()
         self.save_and_finish()
 
     def write_all(self, ids, most):
@@ -291,41 +292,43 @@ class Chat:
             if e["event"] == "tokens": made += e["ids"]
             elif e["event"] == "error": raise ValueError(e["error"])
             elif e["event"] == "end": return made
-        raise RuntimeError("o motor fechou")
+        raise RuntimeError("the engine closed")
 
     def record(self, name, body, tell):
         """The model writes questions about the text; the change of the weights that answers them without the text is the memory."""
         MEMORIES.mkdir(parents=True, exist_ok=True)
         import make_probes, talks, questions
         if not hasattr(self, "cutter"): self.cutter = make_probes.Cutter(self.model)
-        C = self.cutter; t = (name, "pt", body, []); tell("Gravando, passo 1 de 3: ela escreve perguntas sobre o texto. Leva 1 a 3 minutos.")
+        C = self.cutter; t = (name, "same", body, []); tell("Recording, step 1 of 3: the model writes questions about the text. It takes 1 to 3 minutes.")
         self.order("eject"); made = self.write_all(C.encode(questions.request(t)), 2600); rows, _ = questions.read(C.decode([i for i in made if i != self.end]), t)
-        if sum(r[0] == "fit" for r in rows) < 4: raise ValueError("ela não escreveu perguntas sobre esse texto; tente com fatos mais claros")
-        ids = C.encode(make_probes.chat(make_probes.SYSTEM["pt"], body, talks.OK["pt"])); tell(f"Gravando, passo 2 de 3: {len(rows)} perguntas escritas; lendo o texto.")
+        if sum(r[0] == "fit" for r in rows) < 4: raise ValueError("the model wrote no questions about this text; try with clearer facts")
+        ids = C.encode(make_probes.chat(make_probes.SYSTEM["same"], body, talks.OK["same"])); tell(f"Recording, step 2 of 3: {len(rows)} questions written; reading the text.")
         self.order("eject"); self.write_all(ids[:-1], 1); self.engine.stdin.write("probes clear\n"); self.engine.stdin.flush(); self.engine.stdout.readline()
         for line in questions.lines(C, rows):
             got = self.order(line)
             if got["event"] == "error": raise ValueError(got["error"])
-        tell("Gravando, passo 3 de 3: calculando os apertos e solturas dos pesos."); got = self.order(f"kindle memory/{name}.part slots=32")
+        tell("Recording, step 3 of 3: working out the change of the weights."); got = self.order(f"kindle memory/{name}.part slots=32")
         if got["event"] != "kindle": raise ValueError(got.get("error"))
         (MEMORIES / f"{name}.part").replace(MEMORIES / f"{name}.fire"); (MEMORIES / f"{name}.txt").write_text(body, "utf-8")
-        tell(f"Gravada: texto de {len(ids)} tokens, arquivo de {got['bytes'] / 1e6:.1f} MB.")
+        tell(f"Recorded: text of {len(ids)} tokens, file of {got['bytes'] / 1e6:.1f} MB.")
 
     def send(self, text):
         text = text.strip()
         with self.change:
-            if self.state != "ready": return "O Demiurgo ainda está ocupado."
-            if not text: return "Escreva uma mensagem."
-        if text.split()[0] == "/peca": return self.plug(text)
-        if text.split()[0] in ("/injetar", "/remover"): return self.put_circuit(text)
-        if text.split()[0] in ("/lembrar", "/esquecer", "/gravar"): return self.circuit(text)
+            if self.state != "ready": return "Demiurge is still busy."
+            if not text: return "Write a message."
+        order = text.split()[0]
+        if order in self.OLD: text = self.OLD[order] + text[len(order):]; order = self.OLD[order]
+        if order == "/plug": return self.plug(text)
+        if order in ("/inject", "/remove"): return self.put_circuit(text)
+        if order in ("/remember", "/forget", "/record"): return self.circuit(text)
         said = re.sub(r"[^a-zà-ú ]", "", text.lower()).strip()
-        if said in ("dormir", "dorme", "vai dormir", "pode dormir", "acordar", "acorda"): return self.rest(said.startswith("acorda"))
-        if self.asleep: return "Ela está dormindo. Aperte Acordar."
+        if said in ("sleep", "go to sleep", "wake", "wake up", "dormir", "dorme", "vai dormir", "pode dormir", "acordar", "acorda"): return self.rest(said.startswith(("wake", "acorda")))
+        if self.asleep: return "It is asleep. Press Wake up."
         with self.change:
-            if self.state != "ready": return "O Demiurgo ainda está ocupado."
+            if self.state != "ready": return "Demiurge is still busy."
             ids = (self.ids or self.first) + self.turn(text); room = CONTEXT - len(ids)
-            if room < 16: return f"Não cabe: a conversa iria a {len(ids)} de {CONTEXT} tokens. Comece uma nova conversa ou encurte a mensagem."
+            if room < 16: return f"It does not fit: the conversation would reach {len(ids)} of {CONTEXT} tokens. Start a new conversation or shorten the message."
             self.state, self.reading, self.cancelled = "reading", 0, False
         self.messages += [dict(role="user", text=text), dict(role="assistant", text="")]
         self.tell(); threading.Thread(target=self.answer, args=(ids,), daemon=True).start()
@@ -351,7 +354,7 @@ class Chat:
                     if self.cancelled: engine.stop_answer(self.engine)
                 elif kind == "end": message["reason"] = e["reason"]; break
                 else: raise RuntimeError(e.get("error"))
-            else: raise RuntimeError("o motor fechou no meio da resposta")
+            else: raise RuntimeError("the engine closed in the middle of the answer")
             message["text"] += writer.end()
             self.ids = ids + made + (self.after[1:] if made[-1] == self.end else self.after)
             return True
@@ -370,10 +373,10 @@ class Chat:
 
     def clear(self):
         with self.change:
-            if self.state != "ready": return "Espere a resposta terminar ou aperte Parar."
+            if self.state != "ready": return "Wait for the answer to end, or press Stop."
             self.state = "tool"  # Taken under the lock: a message sent meanwhile is refused, not erased.
         try: self.messages, self.ids, self.memory, self.asleep, self.slept, self.facts = [], [], None, None, 0, []; self.save()
-        except OSError as e: return f"A conversa foi limpa, mas não foi guardada no disco: {e}"
+        except OSError as e: return f"The conversation was cleared, but that was not saved to the disk: {e}"
         finally: self.tell(state="ready")
 
 class Handler(BaseHTTPRequestHandler):
@@ -410,4 +413,4 @@ if __name__ == "__main__":
         if hasattr(signal, s): signal.signal(getattr(signal, s), lambda *a: sys.exit(0))
     atexit.register(lambda: chat.engine and chat.engine.kill())
     threading.Thread(target=chat.begin, daemon=True).start()
-    print(f"Demiurgo: http://127.0.0.1:{PORT}\nFeche esta janela para desligar e liberar a memoria.", flush=True); server.serve_forever()
+    print(f"Demiurge: http://127.0.0.1:{PORT}\nClose this window to switch it off and free the memory.", flush=True); server.serve_forever()
