@@ -76,10 +76,12 @@ Decode is with the weights already in memory. On an Intel notebook with 16 GB of
 | gufo's CPU reference code | 24 real tokens, 63,326,236 values | 0 different |
 | Our own slower path, for the faster ones | 19,759,872 values and 130 generated words | 0 different |
 | gufo on the graphics card | one prompt | not the same bits: same top 5 in the same order, gaps between the scores off by up to 0.21 |
-| llama.cpp | top-1 agreement and KL | **not measured yet** |
+| llama.cpp, processor only | 9,180 positions in windows of 512 tokens, and 4,094 in windows of 4,096 | the same first word in 93.1% and 95.3%; mean KL 0.030 and 0.017 |
 | The unquantised model | top-1 agreement and KL | **not measured yet** |
 
 Zero different values means KL 0 and 100% top-1 agreement on what was compared. It says the engine follows that reference; it says nothing about what `Q8_0` loses against the unquantised model. The 24 tokens are too few to reach the attention indexer (it starts at 2,052 positions), which was compared with the reference on small models only.
+
+The llama.cpp numbers need a scale. Flipping one last bit after layer 0 in Demiurge itself already changes the first word in 7.25% of the positions, with a mean KL of 0.026 (510 positions, windows of 512). Against llama.cpp it is 6.9% and 0.030. By the limits written before the run, the first word passes and the KL is inconclusive: a little above its limit of 0.026. Where the first word leads by more than 2, the two engines differ in 0.11% of the positions. This does not say which engine is closer to the original model: that needs the unquantised one.
 
 ## Circuits: memory in the weights
 
@@ -176,7 +178,7 @@ What this says and what it does not:
 - **It is the case Demiurge was made for:** a model that does not fit in the memory. Where the model fits, the two were not compared.
 - **llama.cpp ran with its best settings here**, found in a pilot before the round: 12 threads, no draft model, and the read-ahead of Linux at 128 KB. With the read-ahead at 8 MB, the value this WSL came up with, it wrote 0.13 tokens per second. Demiurge ran with 6 threads and its own cache of 6 GB.
 - **The long reading squeezes the memory:** in that task Demiurge pushed about 2.3 GB to the swap of Linux. It was still the faster one.
-- **Time only.** Both engines pick the most likely token, and their answers part after some tokens (in the conversation, at token 50). KL and top-1 agreement against llama.cpp are still not measured.
+- **Time only.** Both engines pick the most likely token, and their answers part after some tokens (in the conversation, at token 50). How far apart their scores are is in [At a glance](#at-a-glance).
 - One notebook, one model, no graphics card, energy not measured.
 
 ## How to use
