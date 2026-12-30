@@ -78,8 +78,10 @@ class Chat:
         self.tell(); threading.Thread(target=self.begin, args=(path,), daemon=True).start()
 
     def begin(self, chosen=""):
-        self.model = chosen or os.environ.get("MODEL") or read_settings().get("model", "")  # chosen: what the page has just given wins over a MODEL that points to no file.
-        if not os.path.isfile(self.model): return self.tell(state="nomodel")
+        places = [chosen, os.environ.get("MODEL"), read_settings().get("model")]  # What the page has just given, then MODEL, then the choice kept in settings.json.
+        self.model = next((p for p in places if p and os.path.isfile(p)), "")  # One that points to no file is passed over: a wrong MODEL does not hide the kept choice.
+        if places[1] and not os.path.isfile(places[1]): print("MODEL points to no file and was passed over:", places[1], flush=True)
+        if not self.model: return self.tell(state="nomodel")
         try: self.program = engine.pick(); hold_read_ahead(self.model); self.open()
         except Exception as e: print("engine:", e, flush=True); self.tell(state="broken", problem=str(e) or type(e).__name__)
 
