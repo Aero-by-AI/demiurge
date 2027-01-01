@@ -37,7 +37,7 @@ Nothing is written to the model: its file is only read. [Connect your agent](#co
 
 You can go in by hand too. Switch a piece off in the middle of a conversation, change its strength, put in a circuit written in [Pulse Core](https://github.com/Aero-by-AI/pulse-core), a language made for this, and take it out again: the weights come back bit for bit.
 
-Underneath is an inference engine in C++, written from zero for the Qwen4 35B, whose sums give **the same bits** as gufo's CPU reference code on the same file, when both are compiled in the same way ([what was compared](#at-a-glance)). It needs no graphics card, no llama.cpp and no gufo. And since it reads the model straight from the SSD, the computer you already have may be enough: it has run with 1 GB of memory.
+Underneath is an inference engine in C++, written from zero for the Qwen4 35B, whose sums give **the same bits** as gufo's CPU reference code on the same file, when both are compiled in the same way ([what was compared](#at-a-glance)). It needs no graphics card, no llama.cpp and no gufo; if there is a card, it [uses it too](#with-a-graphics-card). And since it reads the model straight from the SSD, the computer you already have may be enough: it has run with 1 GB of memory.
 
 > Qwen4 engine by Peasant Smith / Project Maya - https://github.com/mw00/project-maya
 > (for the parts in `direct_query/src/maya` and what `direct_query/ORIGEM-MAYA.md` lists)
@@ -73,14 +73,17 @@ python3 /path/demiurge/answer_trace/mcp/server.py /path/demiurge/answer_trace/dq
 
 **Model.** `Qwen4-35B-A3B` in GGUF, a mixture of experts: 30 of its 40 layers are Gated DeltaNet, a linear attention, and every 4th one is full attention. It is quantised: `Q8_0` weights, some tensors in `BF16` and `F32`, the embedding and n-gram tables in `IQ4_NL`. About 48 GB on disk.
 
-**Speed.** Tokens per second, on the same Ryzen AI Max:
+**Speed.** Tokens per second, on the same Ryzen AI Max+ 395:
 
 | | Prefill (reading) | Decode (writing) |
 |---|---|---|
-| Demiurge, processor and SSD, 16 threads | 130 (3,017 tokens), 76 (1,018 tokens) | about 24; 28 to 29 with the model's own next-token guesser (MTP) |
-| gufo, graphics card | about 1,630 | 52 to 66 |
+| Demiurge, processor and SSD, 16 threads | 130 (3,017 tokens), 76 (1,018 tokens) | with all the weights already in memory: about 24; 28 to 29 with the model's own next-token guesser (MTP) |
+| Demiurge, the panel, no card, 10 GB of cache, its first two answers after opening | not measured with a long text | 7.4 to 10.0 |
+| Demiurge, with the experts stored on the card | 150; 194 when compiled for this processor | 17 to 22 |
+| llama.cpp b13304, whole model on the card (Vulkan) | 1,085 | 41 to 61 |
+| gufo 0.42, whole model on the card | 3,157 | 64 to 97 |
 
-Decode is with the weights already in memory. On an Intel notebook with 16 GB of memory, running inside WSL, which gives it 7.6 GB: 7.5 in the chat; with 10 GB for WSL, 8.2 to 8.4, and the same tasks finish 1.7 to 2.0 times sooner than in llama.cpp on that notebook ([the comparison](#against-llamacpp)). If the model fits on your graphics card, gufo is faster; Demiurge is for when it does not fit, and for looking inside.
+The last three rows are of 01/01/2027: a text of 1,910 tokens for the reading, and for the writing four tasks with the program already warm; llama.cpp and gufo used the guesser. On an Intel notebook with 16 GB of memory, running inside WSL, which gives it 7.6 GB: 7.5 in the chat; with 10 GB for WSL, 8.2 to 8.4, and the same tasks finish 1.7 to 2.0 times sooner than in llama.cpp on that notebook ([the comparison](#against-llamacpp)). If the model fits on your graphics card, gufo and llama.cpp are faster; Demiurge is for when it does not fit, and for looking inside.
 
 **Fidelity.** "The reference" in this page is the CPU reference code of gufo 0.42, reading the same GGUF.
 
@@ -118,7 +121,7 @@ A **memory circuit** keeps the conversation another way. When the model goes to 
 - **The memory is of that conversation.** The circuit of another conversation answered none, and the model described the other conversation.
 - **It is small.** 6.55 MB as text, 1.11 MB packed with no loss; the size does not grow with the conversation.
 - **It survives a shutdown.** Sleep, switch the service off, switch it on, wake: it remembered, and again after a second sleep with a new fact, a changed fact and an old one (3 of 3).
-- **Two memories in one conversation.** Choose a second one and it is added after what was said: nothing is erased and nothing is read again. With short memories of 5 invented facts each, two together answered 9 of 10, and 10 of 10 with talk between them. Four fell to 12 and 15 of 20, with facts given to the wrong person, so the panel stops at two.
+- **Two memories in one conversation.** Choose a second one and it is added after what was said: nothing is erased and nothing is read again. With short memories of 5 invented facts each, two together answered 9 of 10, and 10 of 10 with talk between them. Four fell to 12 and 15 of 20, with facts given to the wrong person, so the panel stops at two. Two can fail as well: in a later trial, with a boat and a bakery, asking where the oven of the bakery came from sent the model round in circles for 8,000 characters, and its next answer said it was the boat that had come from there.
 - **One memory holds about 10 facts.** With 32 positions: 9 of 10 with 10 facts, 2 of 20 with 20.
 - **The end of the conversation stays in the linear memory.** The circuit carries facts better than it carries who the model was being. So on waking the last 512 tokens are read, only what they left in the linear memory is kept, and the text is dropped. In one conversation where the model had been given a name, it said that name in 11 of 12 ways of asking who it was, against 3 of 12 with the circuit alone; the end of another conversation gave 7 of 12, so part of the gain is not about that conversation.
 
@@ -299,6 +302,8 @@ Settings by environment: `CONTEXT=65536` (tokens of the conversation; 32,768 if 
 
 There are engines already compiled in `demiurge_kit/engine` (Linux, x86-64), made on Ubuntu 24.04. To try them without compiling: `chmod +x demiurge_kit/engine/*/demiurge`, with `libgomp` installed (`apt install libgomp1`). They need a C library of 2.38 or later (Ubuntu 24.04, Fedora 39, Debian 13); in an older system run `build.sh`, which also puts the C library beside each engine. They were not made for a graphics card: for that, see below. Their last bits can differ from those of an engine you compile ([why](#at-a-glance)).
 
+<a id="with-a-graphics-card"></a>
+
 **With a graphics card** (Linux; a card that can not hold the model helps too):
 
 ```sh
@@ -315,7 +320,7 @@ sh start-card.sh                       # http://127.0.0.1:8210
 | The cache of experts grows with the free memory and gives it back | `RESOURCES`, `CACHE_GB` (the most), `RESERVE_GB` (what stays free) |
 | The experts are multiplied on the card too. **Off at first**, AMD and `Q8_0` only; the page has the choice | `CARD_EXPERTS=1` |
 
-It starts off because, where we measured it again, it did not write faster and it read a long question much slower. Over the same five tasks, opened twice each way, with the same tokens: 15.9 and 18.4 tokens per second with the experts on the processor, 15.1 and 15.3 with them on the card; the first token of a question of 1,910 tokens took 10.5 s on the processor and 40 s on the card. The card only won or tied in the first answer, with the memory still cold. On AMD only the Radeon 8060S (`gfx1151`) was run; on NVIDIA, one notebook.
+It starts off because, where we measured it again, it did not write faster and it read a long question much slower. Over the same five tasks, opened twice each way, with the same tokens: 15.9 and 18.4 tokens per second with the experts on the processor, 15.1 and 15.3 with them on the card; the first token of a question of 1,910 tokens took 10.5 s on the processor and 40 s on the card. The card only won or tied in the first answer, with the memory still cold. On AMD only the Radeon 8060S (`gfx1151`) was run; on NVIDIA, one notebook, with the engine from before this version.
 
 ### 2. The engine alone
 
@@ -361,6 +366,8 @@ They run on models of a few megabytes with drawn weights, so they need neither t
 ```sh
 bash run_tests.sh
 ```
+
+In our last run 152 of 154 passed. The two that fail, `chat_inject` and `whole_way`, fail in the same way in the version before this one: with numpy 1.26 the drawn models come out different from the ones those two tests were written on.
 
 By hand: `python3 direct_query/tools/make_tiny.py FOLDER` makes the models, and the first lines of each test say what to give it. Four programs are left out because they need more than this repository has: `test_bind`, `test_ops`, `test_step` and `dq_inspect` compare with gufo, so they want the sources of [gufo](https://github.com/gufo-org/gufo) 0.42 in `direct_query/gufo_ref` (then `direct_query/tools/build_linux.sh`). `test_device` and `test_fast_device` want an AMD card and ROCm.
 
@@ -496,12 +503,13 @@ Each is one program in `direct_query/tools` or `answer_trace/tools`, and prints 
 
 ## Where it stands
 
-- **Runs on the real Qwen4:** the engine (AMD desktop and Intel notebook), guess and check, the kept reading, branches, sockets, the trace of the last word, the trace in blocks, its MCP server, Pulse circuits in and out, the wake thread, the fire-once memory in a small trial, the panel on AMD and on Intel.
+- **Runs on the real Qwen4:** the engine (AMD desktop and Intel notebook), guess and check, the kept reading, branches, sockets, the trace of the last word, the trace in blocks, its MCP server, Pulse circuits in and out, the wake thread, the fire-once memory in a small trial, two memories in one conversation, the plain calculations, what it learns from use, the experts multiplied on an AMD card, the panel on AMD and on Intel.
 - **Only on small models so far:** base and rest (`Split.h`), the debugger with a tape (`synthetic_debugger/`).
-- **One family of models:** Qwen4 35B A3B, in Q8_0 on both machines and in 4 bits (`UD-Q4_K_XL`) only on the notebook. Other files are refused unless you pass `--any-shape`, which exists for the tiny test models.
+- **One family of models:** Qwen4 35B A3B, in Q8_0 on both machines and in 4 bits (`UD-Q4_K_XL`) only on the notebook, with the engine from before this version. Other files are refused unless you pass `--any-shape`, which exists for the tiny test models.
 - **Linux only today.** The port to Windows is written (`demiurge_kit/port`) and was never compiled. What the engine learns and the card are for Linux only.
 - **A conversation with two memories, or woken with the end of the last one, is not learned:** it is read again when the panel opens.
 - **The OpenAI-style server is only the one of the [four agents](#four-agents-at-once-with-gufo-inside)**, with gufo inside. The engine that runs from the disk has the panel, the orders on stdin and the tools.
+- **Leave it some free memory.** While it reads a question it does not check that the memory for the experts was really given: if the computer runs out, the engine closes. A correction exists and was not tried on the real model yet.
 - **The memory is a trial.** The memory we tested in the panel remembers in part, and no final one was approved.
 - **Not proved:** that a circuit of weights corrects a wrong answer; the origin of an answer in the words of the question (the trace finds the pieces of the last word).
 - **Speed against the card:** where the whole model fits on the card, gufo and llama.cpp are faster in everything we timed ([the numbers](#against-llamacpp)).
