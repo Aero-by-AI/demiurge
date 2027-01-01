@@ -9,6 +9,14 @@
 <a href="https://discord.gg/Xqzf6Md7jb"><img alt="chat on Discord" src="https://img.shields.io/badge/chat-Discord-5865f2?logo=discord&logoColor=white"></a>
 </p>
 
+<a id="about-the-method"></a>
+
+## About the method: exploratory experimentation
+
+The studies and tests in this repository are done by *exploratory experimentation*: they start from an initial concept, not from ready-made theory, and follow what the experiments show. You cannot reach a completely new place with a manual that already tells you what the road is like and how it works.
+
+So you will find fanciful names and analogies inside scientific parts, sometimes for things that already have a technical name. Here, for example, a *memory circuit* is a set of weight changes that stands in for the text of a conversation, and *sleep* is the step that works it out. The name shows how the idea was explored. What supports each result is the measurements, controls and limits written next to it.
+
 ## What happens when you give an AI a laboratory inside another AI?
 
 Tell your agent: *"Find out why Qwen4 chose that word. Then try to prove yourself wrong."*
