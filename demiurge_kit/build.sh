@@ -10,7 +10,7 @@ if [ "$W" = windows ]; then python3 port/stage.py "$S" "$K/build/windows"; S=$K/
 one() {
 	last=$O/$W-$1; d=$O/.$W-$1.new; rm -rf "$d"; mkdir -p "$d"  # The one that is there leaves only when the new one is ready.
 	if [ "$W" = windows ]; then ${CXX:-x86_64-w64-mingw32-g++} $F ${CPU[$1]} -D_WIN32_WINNT=0x0A00 -D_FILE_OFFSET_BITS=64 -include "$K/port/posix.h" "$S/pulse_language/chat/dq_chat.cpp" "$S/manifest.o" -static -o "$d/demiurge.exe"; rm -rf "$last"; mv "$d" "$last"; return; fi
-	${CXX:-g++} $F ${CPU[$1]} -static-libstdc++ -static-libgcc "$S/pulse_language/chat/dq_chat.cpp" -o "$d/demiurge"
+	${CXX:-g++} $F ${CPU[$1]} -static-libstdc++ -static-libgcc "$S/pulse_language/chat/dq_chat.cpp" -o "$d/demiurge" -ldl
 	mkdir "$d/lib"; new=demiurge; while [ -n "$new" ]; do  # All that it needs, and what those need: none may come from this system.
 		need=$(cd "$d"; readelf -d $new | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p' | sort -u); new=
 		for l in ld-linux-x86-64.so.2 $need; do [ -e "$d/lib/$l" ] || { cp -L "$(${CXX:-g++} -print-file-name=$l)" "$d/lib/"; new="$new lib/$l"; }; done; done

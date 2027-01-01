@@ -3,7 +3,7 @@
 // test_split MODEL TOKENS.txt float32|decode FOLDER [--control]
 //   every expert joined x the bytes of the file; then the scores of a text, in one block and word by word,
 //   with the experts whole x cut, bit by bit; with all the layers cut, with some of them, and with the
-//   answer going through ExpertCache, as in the chat
+//   answer going through ExpertCache, as in the chat: read by its readers, and kept from the question
 //   --control: one byte of each rest changes after the file was opened, and the scores must show it
 
 #include <cstdio>
@@ -57,7 +57,7 @@ int main(int argc, char** argv)
 		return printf("write or run: %s\n", error.c_str()), 2;
 	g_streamFrom = 1;
 	uint64_t all = 0, wrong = 0, joined = 0, different = 0, pieces = 0;
-	for (int kind = 0; kind < 3; kind++) // All the layers, about half of them, all with the cache.
+	for (int kind = 0; kind < 4; kind++) // All the layers, about half of them, all with the cache, all with the cache and what the question read.
 	{
 		if (!OpenSplit(model, name, kind == 1 ? all / 2 + 1 : 0, error))
 			return printf("open split: %s\n", error.c_str()), 2;
@@ -87,15 +87,25 @@ int main(int argc, char** argv)
 		}
 		if (kind == 2 && !OpenExpertCache(model, 64 << 20, 2))
 			return printf("the cache did not open\n"), 1;
+		ExpertCache& cache = GetExpertCache();
+		cache.keep = kind == 3;
+		if (kind == 3) // Empty again, as when it opened.
+		{
+			std::unique_lock<std::mutex> hold(cache.lock);
+			cache.idle.wait(hold, [&] { return cache.busy == 0 && cache.tasks.empty(); });
+			std::fill(cache.place.begin(), cache.place.end(), -1);
+			for (CachedExpert& entry : cache.entries)
+				entry = CachedExpert{};
+		}
 		s.pieces = 0;
 		std::vector<float> cut;
-		if (!RunText(model, storage, tokens, kind == 2 ? 2 : 1, cut, error))
+		if (!RunText(model, storage, tokens, kind >= 2 ? 2 : 1, cut, error))
 			return printf("run: %s\n", error.c_str()), 2;
 		CompareCount count;
-		CompareFloats(count, kind == 0 ? "all layers" : kind == 1 ? "some layers" : "cache", whole.data(), whole.size(), cut.data(), cut.size());
+		CompareFloats(count, kind == 0 ? "all layers" : kind == 1 ? "some layers" : kind == 2 ? "cache" : "cache with the question", whole.data(), whole.size(), cut.data(), cut.size());
 		different += count.different;
 		pieces += s.pieces;
-		if (kind == 2 && GetExpertCache().misses == 0)
+		if ((kind == 2 && cache.misses == 0) || (kind == 3 && cache.kept == 0))
 			return printf("the answer did not go through the cache\n"), 1;
 		if (s.failed)
 			return printf("the disk failed\n"), 1;

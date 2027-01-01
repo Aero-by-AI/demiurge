@@ -28,8 +28,9 @@ pre{background:#0d0f12;border:1px solid var(--line);border-radius:8px;padding:12
 footer{padding:12px 20px 18px;background:var(--side);border-top:1px solid var(--line)}form{max-width:820px;margin:0 auto;display:flex;gap:10px;align-items:flex-end}
 textarea{flex:1;resize:none;max-height:220px;font:inherit;color:var(--text);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px 12px}
 #go{background:var(--act);border-color:var(--act);color:#0b1220;font-weight:600}#problem{max-width:820px;margin:0 auto 8px;color:#ff9c8f;font-size:14px}#problem:empty{display:none}
+#experts{color:var(--soft);font-size:14px}#experts[hidden]{display:none}#device{font:inherit;color:var(--text);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:6px 8px}
 </style></head><body>
-<header><h1>Demiurge</h1><div id="status" role="status">Opening…</div><button id="rest" type="button">Sleep</button><button id="new" type="button">New conversation</button></header>
+<header><h1>Demiurge</h1><div id="status" role="status">Opening…</div><label id="experts" hidden>Experts <select id="device"><option value="cpu">CPU</option><option value="gpu">GPU</option></select></label><button id="rest" type="button">Sleep</button><button id="new" type="button">New conversation</button></header>
 <div class="bar"><b>Circuits</b><span id="files" class="row"></span></div>
 <div class="bar"><b>Memories</b><span id="kept" class="row"></span><span id="count"></span><button id="none" type="button">No memory</button><button id="rec" type="button">Record a text…</button></div>
 <form id="make" hidden><input id="name" placeholder="Name (letters and numbers)" aria-label="Name of the memory"><textarea id="body" rows="5" placeholder="Write the facts the model should remember. Up to about 9 in each memory." aria-label="Text that becomes a memory"></textarea><button>Record and inject</button></form>
@@ -68,9 +69,10 @@ function draw(text) {  // Headings, lists, tables, code and paragraphs.
 }
 function info(m, last) {
   if (m.error) return `<div class="info error">Error: ${safe(m.error)}</div>`;
+  if (m.source) return '<div class="info">Calculated by Demiurge, without the model</div>';
   if (!m.tokens) return last && now.state === 'reading' ? `<div class="info">Reading the message… ${now.reading}%</div>` : '';
   const speed = m.seconds && m.tokens > 1 ? ` (${num((m.tokens - 1) / m.seconds)} per second)` : '', why = m.reason === 'cancel' ? ' · stopped by you' : m.reason === 'limit' ? ' · cut at the size limit' : '';
-  return `<div class="info">${m.tokens} tokens in ${num(m.seconds)} s${speed} · message read in ${num(m.read_seconds)} s${why}</div>`;
+  return `<div class="info">${m.tokens} tokens in ${num(m.seconds)} s${speed} · message read in ${num(m.read_seconds)} s${why}${m.gpu_matrices ? ` · ${m.gpu_matrices.toLocaleString('en-US')} products of experts on the GPU` : ''}</div>`;
 }
 const NAMES = {olhar_estado: 'looked at the state of its sister', listar_pecas: 'listed pieces', ler_peca: 'read a piece', mudar_peca: 'changed a piece of its sister', desfazer: 'undid the last change', restaurar: 'gave its sister the original back', ver_painel: 'looked at what the laboratory shows', abrir_vista: 'opened a view of the laboratory'};
 function tool(m) {  // What the model did with a tool, and what came back.
@@ -89,7 +91,7 @@ function show() {
   if (!n) list.innerHTML = '<div id="empty">Talk to the model and press Sleep: the conversation becomes a circuit. When you press Wake up, the circuit fires once and the model remembers.</div>';
   else { $('empty')?.remove(); while (list.children.length > n) list.lastChild.remove();
     now.messages.forEach((m, i) => { let e = list.children[i]; if (!e) list.append(e = document.createElement('div')); e.className = m.role === 'tool' ? 'tool' + (m.wrong ? ' wrong' : m.name === 'perguntar_irma' ? ' sister' : '') : m.role;
-      const html = m.role === 'user' ? safe(m.text) : m.role === 'tool' ? tool(m) : draw(m.text) + info(m, i === n - 1); if (e.shown !== html) { e.innerHTML = html; e.shown = html; } }); }
+      const html = m.role === 'user' ? safe(m.text) + (m.calculated ? `<div class="info">Already calculated: ${safe(m.calculated)}</div>` : '') : m.role === 'tool' ? tool(m) : draw(m.text) + info(m, i === n - 1); if (e.shown !== html) { e.innerHTML = html; e.shown = html; } }); }
   if (low || sent) main.scrollTop = main.scrollHeight; sent = false;
   const busy = now.state === 'reading' || now.state === 'writing' || now.state === 'tool';
   const held = now.memory ? [now.memory.name, ...(now.memory.added || []).map(m => m.name)] : [], full = held.length >= (now.most || 1);
@@ -100,6 +102,7 @@ function show() {
   if (inside !== $('files').shown) { $('files').shown = inside; const all = (now.files || []).map(k => { const b = document.createElement('button'), on = now.circuits.includes(k); b.type = 'button'; b.textContent = (on ? 'Remove ' : 'Inject ') + k; b.className = on ? 'on' : ''; b.disabled = now.state !== 'ready'; b.onclick = () => post('/send', {text: (on ? '/remove ' : '/inject ') + k}); return b; });
     if (!all.length) { const i = document.createElement('i'); i.textContent = 'None. Put .circuit files in the circuits folder.'; all.push(i); } $('files').replaceChildren(...all); }
   $('where').hidden = now.state !== 'nomodel' && now.state !== 'broken';
+  $('experts').hidden = !now.expert_device?.available; $('device').value = now.expert_device?.enabled ? 'gpu' : 'cpu'; $('device').disabled = now.state !== 'ready';
   $('rest').textContent = now.asleep ? 'Wake up' : 'Sleep'; $('rest').disabled = now.state !== 'ready' || (!now.asleep && !now.messages.some(m => m.role === 'user')); $('text').disabled = !!now.asleep;
   $('status').textContent = now.asleep && now.state === 'ready' ? 'Asleep' : {opening: 'Opening the model…', loading: `Reading the saved conversation… ${now.reading}%`, nomodel: 'Say where the model is', broken: 'The engine did not open: ' + (now.problem || 'see the Demiurge window'), lost: 'Switched off. Start Demiurge again.'}[now.state] || `${now.used.toLocaleString('en-US')} of ${now.context.toLocaleString('en-US')} tokens used in this conversation`;
   $('go').textContent = busy ? 'Stop' : 'Send'; $('go').disabled = !busy && now.state !== 'ready' || !!now.asleep; $('new').disabled = now.state !== 'ready' || !n;
@@ -110,6 +113,7 @@ document.querySelector('footer form').onsubmit = async e => { e.preventDefault()
 $('text').oninput = fit; $('text').onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (now.state === 'ready') document.querySelector('footer form').requestSubmit(); } };
 $('none').onclick = () => post('/send', {text: '/forget'}); $('rec').onclick = () => { $('make').hidden = !$('make').hidden; if (!$('make').hidden) $('name').focus(); };
 $('make').onsubmit = async e => { e.preventDefault(); if (await post('/send', {text: '/record ' + $('name').value.trim() + ' ' + $('body').value.trim()})) { $('name').value = $('body').value = ''; $('make').hidden = true; } };
+$('device').onchange = async e => { e.target.disabled = true; await post('/expert-device', {device: e.target.value}); show(); };
 $('rest').onclick = () => post('/send', {text: now.asleep ? 'wake up' : 'sleep'});
 $('where').onsubmit = e => { e.preventDefault(); post('/model', {path: $('path').value}); };
 $('new').onclick = async () => { await post('/new'); $('text').focus(); };

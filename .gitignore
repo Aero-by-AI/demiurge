@@ -4,6 +4,8 @@ direct_query/oracle/gen/
 settings.json
 conversation.json
 demiurge_kit/memory/
+demiurge_kit/learned/
+demiurge_kit/engine/linux-card/
 *.gguf
 *.fire
 *.psm

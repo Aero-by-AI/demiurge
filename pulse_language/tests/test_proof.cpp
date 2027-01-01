@@ -424,7 +424,12 @@ static void TestFile(const std::string& path)
 	bool read = ReadCircuits(in, circuits, error);
 	for (const Circuit& circuit : circuits)
 		back += WriteCircuit(circuit);
-	Check(path.c_str(), read && back == whole.str());
+	std::string asked; // Without the line of ModelMark.h, a comment to the Pulse.
+	std::istringstream lines(whole.str());
+	for (std::string line; std::getline(lines, line);)
+		if (line.rfind("# model ", 0) != 0)
+			asked += line + "\n";
+	Check(path.c_str(), read && back == asked);
 	if (!read)
 		printf("%s\n", error.c_str());
 }

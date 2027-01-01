@@ -48,6 +48,8 @@ struct Guesser
 	// To go on from a kept reading: its keys and values, and the call that says how many positions they hold.
 	AttentionState* attention = nullptr;
 	std::function<void(uint32_t position)> resume;
+	bool wide = true;             // It uses `hidden`. False: null, and the states are not kept for it.
+	double callCost = CALL_COST;  // Of one call, in words.
 };
 
 struct PredictOptions
@@ -60,6 +62,7 @@ struct PredictOptions
 	double ask = 0.6;          // And that makes it worth asking for one more.
 	ReadingStore* readings = nullptr; // Prompts already read. May be null.
 	// To collect data, not to answer fast. The answer stays the same.
+	bool collectDiagnostics = true; // Keep score hashes and disk counters for diagnostic callers.
 	bool probe = false;        // Asks for `most` guesses at every position and checks none of them.
 	std::function<void(const std::vector<std::vector<float>>& layers, const float* scores)> keep; // Probe only: the state and the scores behind each token.
 	bool learn = true;          // The chances follow the answer (AnswerShift).
@@ -167,7 +170,7 @@ inline void LearnGuess(AnswerShift& shift, float claimed, bool first, bool right
 	shift.value += (right - chance) / shift.weight;
 }
 
-inline bool RunPredict(RunState& run, const std::vector<int32_t>& prompt, const PredictOptions& options, Guesser* guesser, PredictResult& result, std::string& error, const std::function<void(const PredictRound&)>& progress = nullptr, const std::function<void(uint32_t)>& promptProgress = nullptr)
+inline bool RunPredict(RunState& run, const std::vector<int32_t>& prompt, const PredictOptions& options, Guesser* guesser, PredictResult& result, std::string& error, const std::function<void(const PredictRound&)>& progress = nullptr, const std::function<void(uint32_t)>& promptProgress = nullptr, const std::function<void()>& firstToken = nullptr)
 {
 	const ModelConfig& c = run.model->config;
 	uint32_t wide = GetWideDim(c);
@@ -183,13 +186,14 @@ inline bool RunPredict(RunState& run, const std::vector<int32_t>& prompt, const 
 	mallopt(M_MMAP_THRESHOLD, 1 << 30);
 	mallopt(M_TRIM_THRESHOLD, INT32_MAX);
 #endif
-	bool guessing = guesser && options.most > 0;
+	bool guessing = guesser && options.most > 0, wideGuesser = guessing && guesser->wide;
 	std::vector<float> logits, hidden, pendingHidden;
 	std::vector<int32_t> pendingTokens;
 	result = PredictResult{};
 
 	double begin = GetSeconds();
-	uint64_t diskBefore = GetDiskBytes();
+	auto diskBytes = [&]() -> uint64_t { return options.collectDiagnostics ? GetDiskBytes() : 0; };
+	uint64_t diskBefore = diskBytes();
 	uint32_t count = (uint32_t)prompt.size(), start = 0;
 	std::vector<BlockMark> marks;
 	std::vector<BlockTail> tails;
@@ -231,12 +235,12 @@ inline bool RunPredict(RunState& run, const std::vector<int32_t>& prompt, const 
 			result.promptLayers.resize(c.layers);
 			work.layers = &result.promptLayers;
 		}
-		if (!RunBlock(run, work, prompt.data() + at, size, last ? size - 1 : size, last ? &logits : nullptr, guessing ? &hidden : nullptr, nullptr, error))
+		if (!RunBlock(run, work, prompt.data() + at, size, last ? size - 1 : size, last ? &logits : nullptr, wideGuesser ? &hidden : nullptr, nullptr, error))
 		{
 			CloseStream(stream);
 			return false;
 		}
-		if (guessing)
+		if (wideGuesser)
 			pendingHidden.insert(pendingHidden.end(), hidden.begin(), hidden.end());
 	}
 	work.marks = nullptr;
@@ -261,15 +265,18 @@ inline bool RunPredict(RunState& run, const std::vector<int32_t>& prompt, const 
 	{
 		result.finite = result.finite && std::all_of(scores, scores + c.vocab, [](float x) { return std::isfinite(x); });
 		result.tokens.push_back(token);
-		result.marks.push_back(HashScores(scores, c.vocab));
+		if (options.collectDiagnostics)
+			result.marks.push_back(HashScores(scores, c.vocab));
 		result.stopped = std::find(options.stops.begin(), options.stops.end(), token) != options.stops.end();
 	};
 	emit(next, logits.data());
 	pendingTokens.push_back(next);
 	result.promptSeconds = GetSeconds() - begin;
 	std::copy_n(work.parts, (size_t)PART_COUNT, result.promptParts);
-	result.promptDisk = GetDiskBytes() - diskBefore;
+	result.promptDisk = diskBytes() - diskBefore;
 	result.promptExperts = work.expertsRead;
+	if (firstToken && result.finite)
+		firstToken();
 
 	BlockUndo undo;
 	std::mt19937 random(5);
@@ -280,7 +287,7 @@ inline bool RunPredict(RunState& run, const std::vector<int32_t>& prompt, const 
 	{
 		PredictRound round;
 		begin = GetSeconds();
-		uint64_t disk = GetDiskBytes();
+		uint64_t disk = diskBytes();
 		std::vector<int32_t> block = { next };
 		std::vector<float> chances;
 		std::vector<std::pair<int32_t, float>> asked; // Every guess of the round and what the guesser claimed.
@@ -322,10 +329,10 @@ inline bool RunPredict(RunState& run, const std::vector<int32_t>& prompt, const 
 		}
 		round.guesses = (uint32_t)block.size() - 1;
 		round.guessSeconds = GetSeconds() - begin;
-		round.guessDiskBytes = GetDiskBytes() - disk;
+		round.guessDiskBytes = diskBytes() - disk;
 		disk += round.guessDiskBytes;
 		work.expertsRead = 0;
-		if (!RunBlock(run, work, block.data(), (uint32_t)block.size(), 0, &logits, guessing ? &hidden : nullptr, round.guesses ? &undo : nullptr, error))
+		if (!RunBlock(run, work, block.data(), (uint32_t)block.size(), 0, &logits, wideGuesser ? &hidden : nullptr, round.guesses ? &undo : nullptr, error))
 			return false;
 		if (options.probe && options.keep)
 			options.keep(result.layers, logits.data());
@@ -352,9 +359,9 @@ inline bool RunPredict(RunState& run, const std::vector<int32_t>& prompt, const 
 		if (!data)
 			round.line = asked;
 		KeepTokens(run, undo, round.guesses ? round.accepted + 1 : UINT32_MAX);
-		if (guessing)
+		if (wideGuesser)
 			pendingHidden.insert(pendingHidden.end(), hidden.begin(), hidden.begin() + (size_t)(round.accepted + 1) * wide);
-		debt = std::max(0.0, debt + CHECK_COST * round.guesses + CALL_COST * round.calls - round.accepted);
+		debt = std::max(0.0, debt + CHECK_COST * round.guesses + (guesser ? guesser->callCost : 0) * round.calls - round.accepted);
 		if (debt >= GUARD_DEBT)
 		{
 			resume = result.tokens.size() + ((size_t)GUARD_PAUSE << std::min(result.pauses++, 20u));
@@ -362,7 +369,7 @@ inline bool RunPredict(RunState& run, const std::vector<int32_t>& prompt, const 
 		}
 		round.seconds = GetSeconds() - begin;
 		round.experts = work.expertsRead;
-		round.diskBytes = GetDiskBytes() - disk;
+		round.diskBytes = diskBytes() - disk;
 		result.rounds.push_back(round);
 		if (progress)
 			progress(round);

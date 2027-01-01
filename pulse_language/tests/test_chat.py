@@ -39,7 +39,7 @@ class Engine:
         return json.loads(self.p.stdout.readline())
 
     def order(self, text):
-        self.p.stdin.write(text + '\n')
+        self.p.stdin.write(text + (' model=any' if text.startswith('pulse ') else '') + '\n')  # These circuits do not say their model.
         self.p.stdin.flush()
         return self.line()
 

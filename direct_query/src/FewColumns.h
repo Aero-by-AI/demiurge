@@ -146,6 +146,11 @@ inline bool CheckSum(double sum, double size, uint64_t terms, float& out)
 inline float RunStrictRow(Storage storage, const WeightView& w, uint64_t expert, uint64_t row, const float* x, bool half)
 {
 	std::vector<float> weights(w.cols), quantized;
+	if (storage == STORAGE_DECODE && IsKType(w.type))
+	{
+		QuantizeInput(x, w.cols, quantized);
+		return (float)SumKRow(w.type, GetWeightRow(w, expert, row), quantized.data(), w.cols);
+	}
 	DecodeRow(w.type, GetWeightRow(w, expert, row), w.cols, weights.data());
 	if (storage == STORAGE_DECODE && half)
 		RoundHalfList(weights);
@@ -200,7 +205,10 @@ struct FewColumn
 	const uint8_t* digits;
 	const double* scales;
 	float* y;
+	const double* blockSums = nullptr; // SumInputBlocks, for the weights of KQuants.h.
 };
+
+#include "KProducts.h"
 
 template <int N>
 inline uint64_t RunRowsQ8(const WeightView& w, uint64_t expert, uint64_t firstRow, uint64_t rows, const FewColumn* columns)
@@ -397,7 +405,7 @@ inline void RunProductRows(Storage storage, const Product& product, uint64_t fir
 {
 	const WeightView& w = *product.weight;
 	const FewInputs& in = *product.input;
-	bool digits = storage == STORAGE_DECODE && w.type == TYPE_Q8_0;
+	bool digits = storage == STORAGE_DECODE && TakesDigits(w.type);
 	uint64_t recomputed = 0;
 	std::vector<FewColumn> columns;
 	columns.reserve(product.columns.size());
@@ -414,7 +422,9 @@ inline void RunProductRows(Storage storage, const Product& product, uint64_t fir
 		}
 		columns.push_back({ x, digits ? GetDigits(in, c) : nullptr, digits ? in.scales.data() + c * (in.cols / 32) : nullptr, product.outputs[i] });
 	}
-	if (digits)
+	if (digits && IsKType(w.type))
+		recomputed += RunColumnsK(w, product.expert, firstRow, rows, columns.data(), columns.size());
+	else if (digits)
 		recomputed += RunColumnsQ8(w, product.expert, firstRow, rows, columns.data(), columns.size());
 	else if (w.type == TYPE_BF16)
 		recomputed += RunColumnsReal<TYPE_BF16>(storage, w, product.expert, firstRow, rows, columns.data(), columns.size(), product.half);
@@ -441,6 +451,8 @@ struct ColumnTile
 	std::vector<uint8_t> x;    // Digits: [cols / 4][TILE][4]. Reals: [cols][TILE] floats.
 	std::vector<double> scales; // [blocks][TILE]
 	double norms[TILE]; // Of the scales of each column, a hair above.
+	std::vector<double> blockSums; // [blocks][TILE] the digits of a block, summed, times its scale.
+	double sumNorms[TILE];
 };
 
 inline void FillTile(ColumnTile& tile)
@@ -462,6 +474,8 @@ inline void FillTile(ColumnTile& tile)
 	}
 	tile.x.assign(cols * TILE, 127);
 	tile.scales.assign(blocks * TILE, 0);
+	tile.blockSums.assign(blocks * TILE, 0);
+	std::vector<double> sums(blocks);
 	uint32_t* out = (uint32_t*)tile.x.data();
 	for (uint32_t k = 0; k < tile.count; k++)
 	{
@@ -477,6 +491,15 @@ inline void FillTile(ColumnTile& tile)
 			squares += scale * scale;
 		}
 		tile.norms[k] = std::sqrt(squares) * (1 + 0x1p-30);
+		SumInputBlocks(digits, scales, blocks, sums.data());
+		squares = 0;
+		for (uint64_t b = 0; b < blocks; b++)
+		{
+			double sum = sums[GetScaleSlot(b, blocks)];
+			tile.blockSums[b * TILE + k] = sum;
+			squares += sum * sum;
+		}
+		tile.sumNorms[k] = std::sqrt(squares) * (1 + 0x1p-30);
 	}
 }
 
@@ -517,6 +540,58 @@ inline uint64_t RunTileQ8(const WeightView& w, uint64_t expert, uint64_t firstRo
 		}
 	}
 	return recomputed;
+}
+
+// Same for weights of 4, 5 and 6 bits. A block of 32 holds at most 31 * 127 * 32 < 2^17 before its scale, and with the scales
+// of Q6_K inside, 32 * 127 * 32 * 128 < 2^24.
+template <uint32_t TYPE>
+inline uint64_t RunTileK(const WeightView& w, uint64_t expert, uint64_t firstRow, uint64_t rows, const ColumnTile& tile, float* const* outputs)
+{
+	const FewInputs& in = *tile.input;
+	uint64_t cols = w.cols, blocks = cols / 32, recomputed = 0;
+	alignas(64) double sums[TILE_ROWS][TILE] = {};
+	thread_local OpenRows open;
+	FillOpenRows<TYPE>(open, GetWeightRow(w, expert, firstRow), w.rowBytes, rows, cols);
+	for (uint64_t b = 0; b < blocks; b++)
+		for (uint64_t r = 0; r < rows; r++)
+		{
+			const int8_t* codes = open.codes.data() + r * cols + b * 32;
+			const uint8_t* x = tile.x.data() + b * 32 * TILE;
+			const double* scales = tile.scales.data() + b * TILE;
+			double scale = open.scale[r * blocks + b];
+			if constexpr (TYPE == TYPE_Q6_K)
+				AddHalvesK(sums[r], codes, open.scales.data() + (r * blocks + b) * 2, scale, x, scales);
+			else
+			{
+				fast::AccumulateBlock(sums[r], (const uint8_t*)codes, scale, x, scales);
+				const __m512d low = _mm512_set1_pd(-open.low[r * blocks + b]);
+				const double* inputs = tile.blockSums.data() + b * TILE;
+				for (uint32_t k = 0; k < TILE; k += 8)
+					_mm512_store_pd(sums[r] + k, _mm512_fmadd_pd(low, _mm512_loadu_pd(inputs + k), _mm512_load_pd(sums[r] + k)));
+			}
+		}
+	for (uint64_t r = 0; r < rows; r++)
+		for (uint32_t k = 0; k < tile.count; k++)
+		{
+			double size = open.norms[r] * tile.norms[k] * (TYPE == TYPE_Q6_K ? 0x1p24 : 0x1p17) + open.lowNorms[r] * tile.sumNorms[k];
+			if (CheckSum(sums[r][k], size, cols / 16, outputs[k][firstRow + r]))
+				continue;
+			uint32_t c = tile.columns[k];
+			FewColumn column{ in.x.data() + c * cols, GetDigits(in, c), in.scales.data() + c * blocks, outputs[k] };
+			recomputed += RunColumnsK<TYPE>(w, expert, firstRow + r, 1, &column, 1);
+		}
+	return recomputed;
+}
+
+inline uint64_t RunTileDigits(const WeightView& w, uint64_t expert, uint64_t firstRow, uint64_t rows, const ColumnTile& tile, float* const* outputs)
+{
+	switch (w.type)
+	{
+	case TYPE_Q4_K: return RunTileK<TYPE_Q4_K>(w, expert, firstRow, rows, tile, outputs);
+	case TYPE_Q5_K: return RunTileK<TYPE_Q5_K>(w, expert, firstRow, rows, tile, outputs);
+	case TYPE_Q6_K: return RunTileK<TYPE_Q6_K>(w, expert, firstRow, rows, tile, outputs);
+	}
+	return RunTileQ8(w, expert, firstRow, rows, tile, outputs);
 }
 
 // R rows by 64 columns, `count` terms more: every sum in the strict order, one term after the other.
@@ -607,7 +682,7 @@ inline void RunProducts(Storage storage, const std::vector<Product>& list)
 	{
 		const Product& product = list[i];
 		const WeightView& w = *product.weight;
-		bool digits = storage == STORAGE_DECODE && w.type == TYPE_Q8_0;
+		bool digits = storage == STORAGE_DECODE && TakesDigits(w.type);
 		work += w.rows * w.cols * product.columns.size();
 		few[i] = product;
 		if (product.columns.size() >= TILE_FROM && w.cols % 32 == 0)
@@ -666,7 +741,7 @@ inline void RunProducts(Storage storage, const std::vector<Product>& list)
 		float* const* out = outputs[task.product].data() + task.firstOutput;
 		uint64_t recomputed = 0;
 		if (tile.digits)
-			recomputed = RunTileQ8(*product.weight, product.expert, task.firstRow, task.rows, tile, out);
+			recomputed = RunTileDigits(*product.weight, product.expert, task.firstRow, task.rows, tile, out);
 		else
 			RunTileReal(storage, *product.weight, product.expert, task.firstRow, task.rows, tile, out, product.half);
 		g_fewOutputs.fetch_add((uint64_t)task.rows * tile.count, std::memory_order_relaxed);

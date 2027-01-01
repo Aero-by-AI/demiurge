@@ -21,6 +21,7 @@
 #define MAP_NORESERVE 0
 #define MAP_FAILED ((void*)-1)
 #define MADV_WILLNEED 3
+#define MADV_DONTNEED 4 // madvise does nothing with it: the memory given back stays ours.
 #define MADV_HUGEPAGE 14
 #ifndef SIGUSR1
 #define SIGUSR1 10

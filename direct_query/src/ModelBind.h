@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <initializer_list>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -92,6 +93,7 @@ struct ConfigReader
 	const GgufFile& file;
 	std::string& error;
 	bool failed;
+	std::set<std::string> used = {}; // Keys asked for, in the file or not.
 };
 
 // Keeps the first message only.
@@ -102,11 +104,18 @@ inline void FailConfig(ConfigReader& reader, const std::string& message)
 	reader.failed = true;
 }
 
+// Every key of the model is looked up here, so that what nobody asked for is known (CheckConfigLeftovers).
+inline const GgufValue* FindConfig(ConfigReader& reader, const std::string& key)
+{
+	reader.used.insert(key);
+	return FindValue(reader.file, key);
+}
+
 inline uint32_t ReadConfigUint(ConfigReader& reader, const char* name)
 {
 	std::string key = std::string("qwen4exp.") + name;
 	uint64_t value = 0;
-	if (!GetUint(FindValue(reader.file, key), UINT32_MAX, value))
+	if (!GetUint(FindConfig(reader, key), UINT32_MAX, value))
 	{
 		FailConfig(reader, "missing or invalid integer " + key);
 		return 0;
@@ -117,7 +126,7 @@ inline uint32_t ReadConfigUint(ConfigReader& reader, const char* name)
 // Absent is fine; present but not an integer is an error.
 inline uint32_t ReadOptionalUint(ConfigReader& reader, const char* name, uint32_t fallback)
 {
-	if (!FindValue(reader.file, std::string("qwen4exp.") + name))
+	if (!FindConfig(reader, std::string("qwen4exp.") + name))
 		return fallback;
 	return ReadConfigUint(reader, name);
 }
@@ -125,7 +134,7 @@ inline uint32_t ReadOptionalUint(ConfigReader& reader, const char* name, uint32_
 inline float ReadConfigReal(ConfigReader& reader, const char* name)
 {
 	std::string key = std::string("qwen4exp.") + name;
-	const GgufValue* value = FindValue(reader.file, key);
+	const GgufValue* value = FindConfig(reader, key);
 	if (!value || value->isArray || value->realItems.empty() || !std::isfinite((float)value->realItems[0]))
 	{
 		FailConfig(reader, "missing or invalid real " + key);
@@ -137,7 +146,7 @@ inline float ReadConfigReal(ConfigReader& reader, const char* name)
 inline std::vector<uint64_t> ReadConfigList(ConfigReader& reader, const char* name, bool required)
 {
 	std::string key = std::string("qwen4exp.") + name;
-	const GgufValue* value = FindValue(reader.file, key);
+	const GgufValue* value = FindConfig(reader, key);
 	if (!value)
 	{
 		if (required)
@@ -256,6 +265,60 @@ inline void ReadPleConfig(ConfigReader& reader, ModelConfig& c)
 	}
 }
 
+// Optional, one flag per layer: 1 is a linear layer. The engine goes by the interval, so both have to say the same.
+inline void CheckLayerKinds(ConfigReader& reader, const ModelConfig& c)
+{
+	std::vector<uint64_t> kinds = ReadConfigList(reader, "attention.recurrent_layers", false);
+	if (reader.failed || kinds.empty())
+		return;
+	if (kinds.size() != c.allLayers)
+	{
+		FailConfig(reader, "attention.recurrent_layers must describe every layer");
+		return;
+	}
+	for (uint32_t layer = 0; layer < c.layers; layer++)
+		if ((kinds[layer] != 0) != IsLinearLayer(c, layer))
+			FailConfig(reader, "attention.recurrent_layers gives layer " + std::to_string(layer) + " another kind than full_attention_interval");
+}
+
+struct IgnoredKey
+{
+	const char* name;
+	const char* why;
+};
+
+// Keys of the model that the engine does not use, and why that changes no answer. A new one comes in only with its reason.
+inline constexpr IgnoredKey IGNORED_KEYS[] = {
+	{ "ple.image_token_id", "the place of an image in the text; the engine takes no images" },
+	{ "nextn_shared_target_tensors", "says that a guesser comes without embedding and output; Draft.h always takes those of the model" },
+};
+
+// "a, b, c and 5 more"
+inline std::string ListLeftovers(const std::vector<std::string>& names)
+{
+	const size_t MOST = 3;
+	std::string text;
+	for (size_t i = 0; i < names.size() && i < MOST; i++)
+		text += (i ? ", " : "") + names[i];
+	return names.size() > MOST ? text + " and " + std::to_string(names.size() - MOST) + " more" : text;
+}
+
+// A key that nobody read may be a piece of the arithmetic that is missing here: better no answer than a wrong one.
+inline void CheckConfigLeftovers(ConfigReader& reader)
+{
+	const std::string family = "qwen4exp.";
+	std::vector<std::string> left;
+	for (const auto& [key, value] : reader.file.metadata)
+	{
+		bool ignored = std::any_of(std::begin(IGNORED_KEYS), std::end(IGNORED_KEYS), [&](const IgnoredKey& known) { return key == family + known.name; });
+		if (key.compare(0, family.size(), family) == 0 && !ignored && !reader.used.count(key))
+			left.push_back(key);
+	}
+	std::sort(left.begin(), left.end());
+	if (!left.empty())
+		FailConfig(reader, "the file has settings this engine does not know, and the answers could be wrong: " + ListLeftovers(left));
+}
+
 // Shapes the arithmetic cannot run with.
 inline bool CheckShape(const ModelConfig& c)
 {
@@ -341,6 +404,10 @@ inline bool ReadConfig(const GgufFile& file, bool anyShape, ModelConfig& c, std:
 		FailConfig(reader, "the metadata describes a shape that cannot run");
 	if (!reader.failed && !anyShape && !CheckKnownModel(c))
 		FailConfig(reader, "the shape is not one of the known qwen4exp models");
+	if (!reader.failed)
+		CheckLayerKinds(reader, c);
+	if (!reader.failed)
+		CheckConfigLeftovers(reader);
 	return !reader.failed;
 }
 
@@ -411,6 +478,7 @@ struct Binder
 	const GgufFile& file;
 	std::string& error;
 	bool failed;
+	std::set<std::string> used = {}; // Tensors that have an operator.
 };
 
 inline void FailBind(Binder& binder, const std::string& message)
@@ -424,6 +492,7 @@ inline WeightView BindWeight(Binder& binder, const std::string& name, uint64_t c
 {
 	WeightView view;
 	const GgufTensor* tensor = FindTensor(binder.file, name);
+	binder.used.insert(name);
 	if (!tensor)
 	{
 		FailBind(binder, "missing tensor " + name);
@@ -555,7 +624,7 @@ inline void BindPle(Binder& binder, const ModelConfig& c, const std::string& p, 
 inline void BindExperts(Binder& binder, const ModelConfig& c, const std::string& p, LayerWeights& layer)
 {
 	const std::initializer_list<uint32_t> dense = { TYPE_Q8_0, TYPE_BF16, TYPE_F16, TYPE_F32 };
-	const std::initializer_list<uint32_t> routed = { TYPE_Q8_0, TYPE_BF16 };
+	const std::initializer_list<uint32_t> routed = { TYPE_Q8_0, TYPE_BF16, TYPE_Q4_K, TYPE_Q5_K, TYPE_Q6_K };
 	layer.router = BindWeight(binder, p + "ffn_gate_inp.weight", c.hidden, c.experts, 1, { TYPE_F32 });
 	layer.expertGate = BindWeight(binder, p + "ffn_gate_exps.weight", c.hidden, c.expertWidth, c.experts, routed);
 	layer.expertUp = BindWeight(binder, p + "ffn_up_exps.weight", c.hidden, c.expertWidth, c.experts, routed);
@@ -564,6 +633,31 @@ inline void BindExperts(Binder& binder, const ModelConfig& c, const std::string&
 	layer.sharedGate = BindWeight(binder, p + "ffn_gate_shexp.weight", c.hidden, c.sharedWidth, 1, dense);
 	layer.sharedUp = BindWeight(binder, p + "ffn_up_shexp.weight", c.hidden, c.sharedWidth, 1, dense);
 	layer.sharedDown = BindWeight(binder, p + "ffn_down_shexp.weight", c.sharedWidth, c.hidden, 1, dense);
+}
+
+// A tensor without an operator is a piece of the model that would be left out in silence. `isOther`: true for the names that
+// somebody else reads.
+template <class IsOther>
+inline void CheckTensorLeftovers(Binder& binder, IsOther isOther)
+{
+	std::vector<std::string> left;
+	for (const GgufTensor& tensor : binder.file.tensors)
+		if (!binder.used.count(tensor.name) && !isOther(tensor.name))
+			left.push_back(tensor.name);
+	if (!left.empty())
+		FailBind(binder, "the file has tensors this engine does not use, and the answers could be wrong: " + ListLeftovers(left));
+}
+
+// The layers after the trunk are the model's own guesser: Draft.h reads them.
+inline bool IsDraftTensor(const ModelConfig& c, const std::string& name)
+{
+	for (uint32_t layer = c.layers; layer < c.allLayers; layer++)
+	{
+		std::string p = "blk." + std::to_string(layer) + ".";
+		if (name.compare(0, p.size(), p) == 0)
+			return true;
+	}
+	return false;
 }
 
 inline bool BindModel(Model& model, std::string& error)
@@ -609,6 +703,7 @@ inline bool BindModel(Model& model, std::string& error)
 			BindPle(binder, c, p, layer);
 		BindExperts(binder, c, p, layer);
 	}
+	CheckTensorLeftovers(binder, [&](const std::string& name) { return IsDraftTensor(c, name); });
 	return !binder.failed;
 }
 

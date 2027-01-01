@@ -6,6 +6,9 @@
 //   unplug                        all of them. The next question is read again from the start.
 //   plugs                         tells what is plugged.
 //   pulse FILE                    puts in the circuits of a compiled file of Pulse (PulseChat.h). The conversation goes on.
+//                                 A file says which model it was made for (ModelMark.h); one of another model, or that does not say it, is refused.
+//                                 model=any at the end, in `pulse`, `inject` and `fire`: it goes in anyway. told: what is worth knowing of it.
+//   stamp FILE                    writes in the file that it is good for this model too: one that is old, or that was proved in both.
 //   unpulse [NAME]                takes that one out, or all of them: the weights are again those of the file. What was read stays as it was read.
 //   circuits                      tells what is in.
 //                                 A memory does not go in this way: it fires once, by `fire`.
@@ -23,12 +26,12 @@
 //   aside, aside end              the conversation moves away as it is and the engine is empty, to write questions about it; then it is back.
 //   compact FILE [rank=16] [first=19] [places=attn,ssm,shared] [target=state|heads] [cross=1] [weights=kl|flat] [ridge=0] [guard=1]
 //                                 what is held becomes a small change of the weights, in FILE. What is held stays.
-//   inject FILE [dose=1] [draw=SEED] [zero=1]   leaves what is held and starts empty, with that change on. draw, zero: controls.
+//   inject FILE [dose=1] [draw=SEED] [zero=1] [model=any]   leaves what is held and starts empty, with that change on. draw, zero: controls.
 //   eject                         takes the change away and starts empty.
 //   kindle FILE [slots=32] [symbol=ID] [steps=15] [turns=12] [recipe=FILE]   what is held becomes a circuit that fires once (FireOnce.h). What is held stays.
 //                                 recipe: a compiled memory of Pulse, for the name and the slots. The circuits that are in go out for the solve and come back.
-//   fire FILE [draw=SEED] [zero=1]   starts empty: circuit in, its symbols once with no output, circuit out. `held` then has only the symbols.
-//   add FILE                      fires beside what is held: its symbols come after it, and the conversation goes on. Only what they left in the attention comes;
+//   fire FILE [draw=SEED] [zero=1] [model=any]   starts empty: circuit in, its symbols once with no output, circuit out. `held` then has only the symbols.
+//   add FILE [model=any]          fires beside what is held: its symbols come after it, and the conversation goes on. Only what they left in the attention comes;
 //                                 the linear memories stay as they were. `at`: where its symbols begin.
 //   ssm keep, ssm put             keeps a copy of the linear memories; puts it in the place of the ones of now. What the attention holds stays.
 //   between ID ID ...             what `fire` will always be followed by (the system turn): `kindle` solves each question after it. Alone: nothing.
@@ -38,6 +41,11 @@
 //   mark, back                    keeps the place of the conversation; comes back to it, with no word read again.
 //   held                          the tokens held.
 //   state                         a hash of the whole state.
+//   learned                       what was learned with this model, and what it saved (Learned.h).
+//   learned forget                erases it, of this model only.
+//   LEARN_DIR                     the folder where each model has its own; not set: nothing is learned. LEARN_GB: the most each takes, 2.
+//                                 LEARN_FREE_GB: what stays free on the disk, 3. LEARN_GUESSES: the most in a round, 8; 0: none. With them, or on
+//                                 a state taken from a file, `sleep` has no good rows.
 //   ROUTE_GB                      memory for what a route is made of, 1 GB if not set; past it, it is dropped and `route` says so. 0: none.
 //   SIGUSR1                       stops the answer after the token being made.
 
@@ -47,11 +55,14 @@
 #include <iostream>
 #include <sstream>
 
+#include "../../direct_query/src/ExpertPlan.h"
 #include "../../direct_query/src/FireOnce.h"
 #include "../../direct_query/src/Inject.h"
+#include "../../direct_query/src/Learned.h"
 #include "../../direct_query/src/Lines.h"
 #include "../../direct_query/src/PlugList.h"
 #include "../../direct_query/src/Predict.h"
+#include "../../direct_query/src/ResourceManager.h"
 #include "../../direct_query/src/Route.h"
 #include "../src/PulseMemory.h"
 
@@ -133,12 +144,147 @@ int main(int argc, char** argv)
 	// The answer: the experts used most stay in 3.4 GB of our own, the next ones are read ahead of their router.
 	// The best of what was measured on the notebook with 7.6 GB for Linux; CACHE_GB=0 leaves all to the memory of the system, best where the model fits in it.
 	ExpertCache& cache = GetExpertCache();
-	cache.guesses = 8;
-	cache.learn = 0.2f;
-	if (cacheGb > 0 && !OpenExpertCache(model, (uint64_t)(cacheGb * 1e9), 4))
+	auto knob = [](const char* name, double value) { const char* text = getenv(name); return text ? atof(text) : value; };
+	cache.guesses = (uint32_t)knob("GUESSES", 8);
+	cache.learn = (float)knob("LEARN", 0.2);
+	cache.ahead = (uint32_t)knob("AHEAD", 1);
+	cache.life = knob("LIFE", cache.life);
+	g_readThreads = (int)knob("READ_THREADS", 0); // For the question; the answer keeps the ones of OMP_NUM_THREADS.
+	g_writeThreads = g_readThreads ? omp_get_max_threads() : 0;
+	const char* keepText = getenv("KEEP"); // 0: what was read for the question is not kept for the answer.
+	cache.countOnce = knob("COUNT_ONCE", 0) > 0;
+	cache.firstReady = knob("FIRST_READY", 0) > 0;
+	cache.inOrder = knob("IN_ORDER", 0) > 0;
+	cache.keep = !keepText || atoi(keepText) > 0;
+	// RESOURCES=1: CACHE_GB is the most the cache may take. It opens with what the memory free now allows and from then on
+	// grows and gives back while the engine runs (ResourceManager.h). RESERVE_GB, GROW_GB, START_GB, CALM: its rules. LOOK: seconds between looks.
+	bool manage = knob("RESOURCES", 0) > 0 && cacheGb > 0;
+	MemoryRules rules;
+	rules.reserve = (uint64_t)(knob("RESERVE_GB", rules.reserve / 1e9) * 1e9);
+	rules.step = (uint64_t)(knob("GROW_GB", rules.step / 1e9) * 1e9);
+	rules.start = (uint64_t)(knob("START_GB", rules.start / 1e9) * 1e9);
+	rules.calm = knob("CALM", rules.calm);
+	uint64_t cacheMost = (uint64_t)(cacheGb * 1e9), cacheBytes = cacheMost;
+	if (manage)
+	{
+		MachineMemory memory = ReadMachineMemory();
+		if (!memory.known)
+			manage = false;
+		else // The output layer may go to the card later: counted here as held, and the cache grows after.
+			cacheBytes = PlanCacheStart(memory.available, getenv("NO_HOLD") ? 0 : HoldSharedWeights(model, "", false), cacheMost, rules);
+	}
+	// HOMES=auto: the engine chooses where the experts live, by the room of each place and by the time each one takes, measured
+	// when it opens (ExpertPlan.h): all in memory, all on the card, or part with the rest on the disk. Here, the memory: all of
+	// them, when they fit in what is free now. CACHE_GB and CARD_GB, when given, are still the most each place may take.
+	// CARD_RESERVE_GB: memory of the card left to the other programs. FILLERS: threads that bring experts while the readers rest.
+	// HOME_MARGIN: the part of the time of the disk the card may take and still hold experts (0.5). HOME_BLOCK: experts in each
+	// block of memory asked of the card (256). QUESTION_CARD=0: the question reads the disk alone, as before; without it the
+	// question takes from the card the experts that are whole there.
+	const char* homesText = getenv("HOMES");
+	bool homes = homesText && std::string(homesText) == "auto" && cacheGb > 0;
+	if (homes)
+	{
+		uint64_t all = (uint64_t)model.config.layers * model.config.experts * MeasureExpertRoom(model), want = all + rules.reserve;
+		MachineMemory memory = ReadMachineMemory();
+		bool allowed = !cacheText || cacheMost >= all;
+		bool fits = memory.known ? PlanCacheStart(memory.available, getenv("NO_HOLD") ? 0 : HoldSharedWeights(model, "", false), want, rules) >= want : cacheText != nullptr;
+		if (allowed && fits)
+			cacheMost = cacheBytes = all;
+	}
+	if (cacheGb > 0 && !OpenExpertCache(model, cacheBytes, (uint32_t)knob("READERS", 4), manage ? cacheMost : 0))
 		std::cerr << "the experts are left to the memory of the system" << std::endl;
+	// CARD=1: the output layer on the NVIDIA card, and what is left of its memory for experts. CARD_OUTPUT=0 or CARD_GB=0 leaves one of the two out.
+	const char* cardText = getenv("CARD");
+	const char* cardGbText = getenv("CARD_GB");
+	const char* cardOutputText = getenv("CARD_OUTPUT");
+	if (cardText && atoi(cardText) > 0)
+	{
+		if (!OpenCardLink(WriteCardKernels(), error))
+			std::cerr << "no card: " << error << std::endl;
+		else
+		{
+			const GgufTensor* tensor = FindTensor(model.file, model.output.tensor);
+			if ((!cardOutputText || atoi(cardOutputText) > 0) && !OpenCardOutput(model.output, !tensor || tensor->edited, error))
+				std::cerr << "the output layer stays on the processor: " << error << std::endl;
+			// CARD_LINEAR=1: the large matrices of the linear layers too. CARD_SHARE: part of the rows of the first one that the processor does meanwhile; CARD_SHARE_OUT, of the second (1: all).
+			if (knob("CARD_LINEAR", 0) > 0)
+			{
+				std::vector<const LayerWeights*> linear;
+				for (const LayerWeights& layer : model.layers)
+				{
+					bool good = layer.linear;
+					for (const WeightView* view : { &layer.ssmQkv, &layer.ssmOut })
+						if (good)
+						{
+							const GgufTensor* matrix = FindTensor(model.file, view->tensor);
+							good = matrix && !matrix->edited;
+						}
+					linear.push_back(good ? &layer : nullptr);
+				}
+				if (!OpenCardLinear(linear, std::clamp(knob("CARD_SHARE", 0.3), 0.0, 1.0), std::clamp(knob("CARD_SHARE_OUT", 0.3), 0.0, 1.0), error))
+					std::cerr << "the linear layers stay on the processor: " << error << std::endl;
+			}
+			uint64_t left = GetCardFree(), spare = 300 << 20;
+			left = left > spare ? left - spare : 0;
+			if (cardGbText)
+				left = std::min(left, (uint64_t)(atof(cardGbText) * 1e9));
+			uint64_t piece = 0;
+			for (const auto& views : cache.views)
+				for (const WeightView* view : views)
+					piece = std::max(piece, view->rows * view->rowBytes);
+			bool even = std::adjacent_find(cache.offsets.begin(), cache.offsets.end(), std::not_equal_to<>()) == cache.offsets.end(); // An expert moves to the card while another takes its room: the pieces must start at the same places.
+			if (!homes && cacheGb > 0 && left > 0 && even && !OpenCardStore(left, piece, cache.place.size()))
+				std::cerr << "no experts on the card" << std::endl;
+			std::cerr << "card: output layer " << (GetCardOutput().open ? "yes" : "no") << ", linear layers " << (GetCardLinear().open ? "yes" : "no") << ", room for " << GetCardStore().slots.size() << " experts" << std::endl;
+			// RESOURCES=1: each product goes to the card only while the card hands it back sooner than the processor (CardChoice.h).
+			// CARD_WINDOW: products in one judgement of the linear layers; CARD_MARGIN: how much the card has to win by to come back.
+			if (knob("RESOURCES", 0) > 0)
+			{
+				CardChoices& choices = GetCardChoices();
+				for (CardChoice* choice : { &choices.linearIn, &choices.linearOut, &choices.output })
+				{
+					choice->on = true;
+					choice->window = (uint32_t)std::max(1.0, knob("CARD_WINDOW", 30));
+					choice->margin = knob("CARD_MARGIN", choice->margin);
+					choice->firstWait = (uint32_t)std::max(1.0, knob("CARD_WAIT", choice->firstWait));
+					choice->cost = knob("CARD_COST", 1);
+				}
+				choices.output.window = std::max(1u, choices.linearIn.window / 8); // One product for each token: 3 tokens in a judgement, and one in 25 on the processor.
+				choices.output.refresh = 8;
+				std::cerr << "resources: each product goes to the card while the card is the faster one" << std::endl;
+			}
+		}
+		error.clear();
+	}
+	if (homes && !cache.entries.empty())
+	{
+		// After the output layer and the linear ones took their memory of the card: what is left is what the experts may have.
+		HomeTimes times = ProbeExpertHomes(cache);
+		uint64_t piece = 0;
+		for (const auto& views : cache.views)
+			for (const WeightView* view : views)
+				piece = std::max(piece, view->rows * view->rowBytes);
+		bool even = std::adjacent_find(cache.offsets.begin(), cache.offsets.end(), std::not_equal_to<>()) == cache.offsets.end();
+		HomeRoom room;
+		room.experts = (uint32_t)cache.place.size();
+		room.roomBytes = cache.slotBytes;
+		room.slotBytes = 3 * piece;
+		room.memoryBytes = cache.entries.size() * cache.slotBytes;
+		room.cardFree = GetCardLink().open && even ? GetCardFree() : 0;
+		room.cardReserve = (uint64_t)(knob("CARD_RESERVE_GB", 2) * 1e9);
+		if (cardGbText)
+			room.cardMost = (uint64_t)(atof(cardGbText) * 1e9);
+		HomePlan plan = PlanExpertHomes(room, times, knob("HOME_MARGIN", HOME_MARGIN));
+		if (plan.cardSlots > 0 && !OpenCardBlocks(piece, cache.place.size(), plan.cardSlots, (uint32_t)std::max(1.0, knob("HOME_BLOCK", HOME_BLOCK_SLOTS)), cache.lock))
+			std::cerr << "no experts on the card" << std::endl;
+		OpenExpertHomes(plan, times, (uint32_t)std::max(1.0, knob("FILLERS", knob("READERS", 4))), room.cardReserve, knob("QUESTION_CARD", 1) > 0);
+		std::cerr << "homes: " << WriteExpertHomes() << std::endl;
+	}
 	if (cacheGb > 0 && !getenv("NO_HOLD"))
-		std::cerr << "weights of every token held in memory: " << HoldSharedWeights(model) / 1000000 << " MB" << std::endl;
+		std::cerr << "weights of every token held in memory: " << HoldSharedWeights(model, GetCardOutput().open ? "output.weight" : "") / 1000000 << " MB" << std::endl;
+	GetResources().each = std::max(0.001, knob("LOOK", GetResources().each));
+	if (manage && OpenResources(rules))
+		std::cerr << "resources: the cache of experts starts with " << (uint64_t)cache.open * cache.slotBytes / 1000000 << " MB, " << cacheMost / 1000000 << " MB at most, and keeps " << rules.reserve / 1000000 << " MB of the system free" << std::endl;
 	RunState run;
 	StartRun(run, model, STORAGE_DECODE, context);
 	Pulse::ChatCircuits circuits;
@@ -154,6 +300,20 @@ int main(int argc, char** argv)
 	InjectMark mark;
 	std::vector<int32_t> marked;
 	FireAside aside;
+	Learned& learned = GetLearned();
+	uint64_t origin = 0;       // Of what is held (PlaceHead).
+	bool strange = false;      // What is held did not come from reading: it is not learned.
+	if (const char* root = getenv("LEARN_DIR"); root && *root)
+	{
+		learned.mostBytes = (uint64_t)(knob("LEARN_GB", 2) * 1e9);
+		learned.leastFree = (uint64_t)(knob("LEARN_FREE_GB", 3) * 1e9);
+		if (OpenLearned(learned, model, root, error))
+			std::cerr << "learned: " << WriteLearned(learned) << std::endl;
+		else
+			std::cerr << "nothing is learned: " << error << std::endl;
+		error.clear();
+	}
+	uint32_t learnGuesses = (uint32_t)std::clamp(knob("LEARN_GUESSES", 8), 0.0, 32.0);
 	std::vector<int32_t> between;
 	std::vector<LinearState> keptLinear; // Of `ssm keep`.
 	auto collect = [&](BlockWork& work, uint32_t layer)
@@ -179,6 +339,8 @@ int main(int argc, char** argv)
 		held.clear();
 		rows = RouteRows{};
 		mark = InjectMark{};
+		origin = 0;
+		strange = false;
 	};
 	auto writeHash = [](uint64_t hash)
 	{
@@ -193,7 +355,13 @@ int main(int argc, char** argv)
 			list += (list.empty() ? "\"" : ",\"") + WritePlug(plug) + "\"";
 		PrintLine("{\"event\":\"plugs\",\"plugs\":[" + list + "],\"touched\":" + (run.touched ? "true" : "false") + "}");
 	};
-	auto tellCircuits = [&]
+	ModelMark ours;
+	auto getMark = [&] // Of this model, read from its files the first time that an order needs it.
+	{
+		return !ours.name.empty() || MakeModelMark(model, ours, error);
+	};
+	auto writeTold = [](const std::string& told) { return told.empty() ? "" : ",\"told\":\"" + EscapeJson(told) + "\""; };
+	auto tellCircuits = [&](const std::string& told)
 	{
 		std::string list;
 		for (const std::string& name : circuits.names)
@@ -208,12 +376,12 @@ int main(int argc, char** argv)
 					rules = each.rules.list.size();
 			list += std::string(list.empty() ? "" : ",") + "{\"name\":\"" + EscapeJson(name) + "\",\"weights\":" + std::to_string(circuit.distortions.size()) + ",\"always\":" + std::to_string(circuit.always.size()) + ",\"last_word\":" + std::to_string(Pulse::ListActions(circuit).size()) + ",\"rules\":" + std::to_string(rules) + "}";
 		}
-		PrintLine("{\"event\":\"circuits\",\"circuits\":[" + list + "],\"matrices\":" + std::to_string(circuits.live.changed.size()) + "}");
+		PrintLine("{\"event\":\"circuits\",\"circuits\":[" + list + "],\"matrices\":" + std::to_string(circuits.live.changed.size()) + writeTold(told) + "}");
 	};
 	auto hasNameless = [&] { return std::any_of(live.circuits.begin(), live.circuits.end(), [&](const Pulse::Circuit& each) { return std::find(circuits.names.begin(), circuits.names.end(), each.name) == circuits.names.end(); }); };
 	PrintLine("{\"event\":\"ready\",\"context\":" + std::to_string(context) + "}");
 
-	for (std::string text; std::getline(std::cin, text);)
+	for (std::string text; WarmUntilAsked(learned), std::getline(std::cin, text);)
 	{
 		std::istringstream words(text);
 		std::string order;
@@ -252,12 +420,27 @@ int main(int argc, char** argv)
 			std::string rest;
 			std::getline(words >> std::ws, rest);
 			error.clear();
+			bool any = order == "pulse" && TakeAnyModel(rest);
+			std::string told;
 			if (order == "pulse" && Pulse::IsMemoryFile(rest))
 				PrintError(rest + " is a memory: it does not stay in, it fires once, by `fire`");
-			else if ((order == "pulse" && !Pulse::InjectFile(circuits, rest, error)) || (order == "unpulse" && !Pulse::EjectNamed(circuits, rest, error)))
+			else if ((order == "pulse" && !((any || getMark()) && Pulse::InjectFile(circuits, rest, any ? nullptr : &ours, told, error))) || (order == "unpulse" && !Pulse::EjectNamed(circuits, rest, error)))
 				PrintError(error);
 			else
-				tellCircuits();
+				tellCircuits(told);
+			continue;
+		}
+		if (order == "stamp")
+		{
+			std::string file;
+			std::getline(words >> std::ws, file);
+			bool added = false;
+			if (file.empty())
+				PrintError("usage: stamp FILE");
+			else if (!getMark() || !Pulse::StampFile(file, ours, added, error))
+				PrintError(error);
+			else
+				PrintLine("{\"event\":\"stamp\",\"model\":\"" + EscapeJson(ours.name) + "\",\"added\":" + (added ? "true" : "false") + "}");
 			continue;
 		}
 		bool clean = sockets.plugs.empty() && !run.touched && live.circuits.empty() && circuits.names.empty();
@@ -266,9 +449,31 @@ int main(int argc, char** argv)
 			PrintLine("{\"event\":\"route\",\"steps\":" + std::to_string(rows.count) + ",\"good\":" + (clean && rows.count && rows.count == held.size() ? "true" : "false") + "}");
 			continue;
 		}
+		if (order == "expert_device")
+		{
+			std::string requested;
+			bool available = g_residentRows && GetCardStore().open && !model.layers.empty() && model.layers.front().expertGate.type == TYPE_Q8_0;
+			bool good = !(words >> requested) || requested == "cpu" || (requested == "gpu" && available);
+			if (!good)
+			{
+				PrintError("the experts cannot be multiplied on the card with this model or this card");
+				continue;
+			}
+			if (!requested.empty())
+				g_residentEnabled = requested == "gpu";
+			PrintLine(std::string("{\"event\":\"expert_device\",\"available\":") + (available ? "true" : "false") + ",\"enabled\":" + (available && g_residentEnabled ? "true" : "false") + "}");
+			continue;
+		}
 		if (order == "held")
 		{
 			PrintLine("{\"event\":\"held\",\"ids\":[" + WriteIds(held, 0) + "]}");
+			continue;
+		}
+		if (order == "learned")
+		{
+			if (words >> order && order == "forget")
+				ForgetLearned(learned);
+			PrintLine(WriteLearned(learned));
 			continue;
 		}
 		if (order == "state")
@@ -384,7 +589,7 @@ int main(int argc, char** argv)
 				PrintError("something is plugged, or a circuit is in");
 			else if (held.empty() || probes.empty())
 				PrintError(held.empty() ? "nothing is held" : "no probes");
-			else if (!MakeInject(run, nullptr, probes, how, made, report, error) || !WriteMemory(file, GetCircuit(made, "memory"), "stays", bytes, error))
+			else if (!getMark() || !MakeInject(run, nullptr, probes, how, made, report, error) || !WriteMemory(file, GetCircuit(made, "memory"), "stays", ours, bytes, error))
 				PrintError(error);
 			else
 			{
@@ -402,7 +607,8 @@ int main(int argc, char** argv)
 			Pulse::Circuit read;
 			double dose = 1;
 			int64_t seed = -1;
-			bool zero = false;
+			bool zero = false, any = false;
+			std::string told;
 			words >> file;
 			bool good = !file.empty();
 			for (std::string word; words >> word;)
@@ -412,13 +618,15 @@ int main(int argc, char** argv)
 					seed = atoll(word.c_str() + 5);
 				else if (word == "zero=1")
 					zero = true;
+				else if (word == "model=any")
+					any = true;
 				else
 					good = false;
 			if (!good)
-				PrintError("usage: inject FILE [dose=1] [draw=SEED] [zero=1]");
+				PrintError("usage: inject FILE [dose=1] [draw=SEED] [zero=1] [model=any]");
 			else if (!circuits.names.empty())
 				PrintError("take the other circuits out first");
-			else if (std::string note; !ReadMemory(file, read, note, error) || note != "stays")
+			else if (std::string note; !(any || getMark()) || !ReadMemory(file, any ? nullptr : &ours, read, note, told, error) || note != "stays")
 				PrintError(error.empty() ? file + " fires once: use `fire`" : error);
 			else
 			{
@@ -441,7 +649,7 @@ int main(int argc, char** argv)
 				}
 				size_t freed = held.size();
 				forget();
-				PrintLine("{\"event\":\"inject\",\"places\":" + std::to_string(read.distortions.size()) + ",\"freed\":" + std::to_string(freed) + ",\"position\":" + std::to_string(run.position) + ",\"seconds\":" + WriteReal(GetSeconds() - begin, 5) + "}");
+				PrintLine("{\"event\":\"inject\",\"places\":" + std::to_string(read.distortions.size()) + ",\"freed\":" + std::to_string(freed) + ",\"position\":" + std::to_string(run.position) + ",\"seconds\":" + WriteReal(GetSeconds() - begin, 5) + writeTold(told) + "}");
 			}
 			continue;
 		}
@@ -495,7 +703,7 @@ int main(int argc, char** argv)
 			{
 				StartRun(empty, model, STORAGE_DECODE, context);
 				how.between = between;
-				if (!Pulse::RunAlone(circuits, sockets, error, [&] { return KindleCircuit(live, empty, how, run, probes, made, report, error); }) || !WriteMemory(file, made, "fires " + std::to_string(how.slots) + " " + std::to_string(how.symbol), bytes, error))
+				if (!getMark() || !Pulse::RunAlone(circuits, sockets, error, [&] { return KindleCircuit(live, empty, how, run, probes, made, report, error); }) || !WriteMemory(file, made, "fires " + std::to_string(how.slots) + " " + std::to_string(how.symbol), ours, bytes, error))
 				{
 					PrintError(error);
 					continue;
@@ -522,6 +730,7 @@ int main(int argc, char** argv)
 			{
 				run.linear = keptLinear;
 				rows = RouteRows{};
+				strange = true;
 			}
 			PrintLine("{\"event\":\"ssm\",\"held\":" + std::to_string(held.size()) + "}");
 			continue;
@@ -529,22 +738,24 @@ int main(int argc, char** argv)
 		if (order == "fire" || order == "add")
 		{
 			double begin = GetSeconds();
-			std::string file, note, kind;
+			std::string file, note, kind, told;
 			Pulse::Circuit read;
 			FireOptions how;
 			RunState empty;
 			int64_t seed = -1;
-			bool joins = order == "add", whole = !held.empty() && !aside.set, zero = false, good = (bool)(words >> file);
+			bool joins = order == "add", whole = !held.empty() && !aside.set, zero = false, any = false, good = (bool)(words >> file);
 			for (std::string word; words >> word;)
 				if (word.rfind("draw=", 0) == 0)
 					seed = atoll(word.c_str() + 5);
 				else if (word == "zero=1")
 					zero = true;
+				else if (word == "model=any")
+					any = true;
 				else
 					good = false;
 			if (!good || !sockets.plugs.empty() || hasNameless())
 			{
-				PrintError(good ? "something is plugged, or a circuit is in" : "usage: " + order + " FILE [draw=SEED] [zero=1]");
+				PrintError(good ? "something is plugged, or a circuit is in" : "usage: " + order + " FILE [draw=SEED] [zero=1] [model=any]");
 				continue;
 			}
 			for (uint32_t i = 0; i < model.config.layers; i++) // Places in files, or hidden, are not joined.
@@ -554,7 +765,7 @@ int main(int argc, char** argv)
 				PrintError("nothing is held to add to");
 				continue;
 			}
-			if (!ReadMemory(file, read, note, error))
+			if (!(any || getMark()) || !ReadMemory(file, any ? nullptr : &ours, read, note, told, error))
 			{
 				PrintError(error);
 				continue;
@@ -619,6 +830,7 @@ int main(int argc, char** argv)
 				run.position = total;
 				for (uint32_t k = 0; k < how.slots; k++)
 					held.push_back(how.symbol + (int32_t)k);
+				strange = true; // `origin` tells only the first memory, and the symbols of two memories are the same tokens.
 				rows = RouteRows{};
 				mark = InjectMark{};
 				PrintLine("{\"event\":\"add\",\"slots\":" + std::to_string(how.slots) + ",\"at\":" + std::to_string(at) + ",\"weights_same\":" + (same ? "true" : "false") + ",\"left\":\"" + writeHash(HashState(run)) + "\",\"seconds\":" + WriteReal(GetSeconds() - begin - hashed, 5) + "}");
@@ -629,8 +841,14 @@ int main(int argc, char** argv)
 			run = std::move(empty);
 			double seconds = GetSeconds() - begin - hashed;
 			held.resize(how.slots);
+			{
+				std::ifstream fired(file, std::ios::binary);
+				std::string bytes((std::istreambuf_iterator<char>(fired)), std::istreambuf_iterator<char>());
+				int64_t ways[2] = { seed, zero };
+				origin = HashBytes(ways, sizeof(ways), HashBytes(bytes.data(), bytes.size()));
+			}
 			std::iota(held.begin(), held.end(), how.symbol);
-			PrintLine("{\"event\":\"fire\",\"slots\":" + std::to_string(how.slots) + ",\"freed\":" + std::to_string(freed) + ",\"weights_same\":" + (same ? "true" : "false") + ",\"left\":\"" + writeHash(HashState(run)) + "\",\"seconds\":" + WriteReal(seconds, 5) + "}");
+			PrintLine("{\"event\":\"fire\",\"slots\":" + std::to_string(how.slots) + ",\"freed\":" + std::to_string(freed) + ",\"weights_same\":" + (same ? "true" : "false") + ",\"left\":\"" + writeHash(HashState(run)) + "\",\"seconds\":" + WriteReal(seconds, 5) + writeTold(told) + "}");
 			continue;
 		}
 		if (order == "eject")
@@ -743,6 +961,7 @@ int main(int argc, char** argv)
 							continue;
 						}
 						held = said;
+						strange = true;
 						matchRows();
 					}
 					double end = GetSeconds();
@@ -757,6 +976,7 @@ int main(int argc, char** argv)
 					PrintError(error);
 					continue;
 				}
+				strange = true;
 				matchRows();
 				PrintLine("{\"event\":\"wake\",\"steps\":" + std::to_string(held.size()) + ",\"same_hash\":" + (HashTokens(held) == route.hash ? "true" : "false") + ",\"carried\":" + std::to_string(route.carried.size()) + ",\"seconds\":" + WriteReal(GetSeconds() - begin, 5) + "}");
 			}
@@ -773,8 +993,24 @@ int main(int argc, char** argv)
 		}
 		options.most = 0;
 		options.stops = { stop };
+		options.collectDiagnostics = knob("PARTS", 1) > 0;
 		if (held.size() >= tokens.size() || !std::equal(held.begin(), held.end(), tokens.begin()))
 			forget();
+		bool alone = sockets.plugs.empty() && live.circuits.empty() && circuits.names.empty();
+		strange = strange || !alone || (run.touched && !origin);
+		bool pure = learned.on && !strange && !aside.set; // The model alone, or after the memory of `origin`.
+		size_t before = held.size();
+		if (pure)
+			if (uint32_t taken = TakePlace(learned, run, tokens, origin, (uint32_t)held.size()))
+			{
+				held.assign(tokens.begin(), tokens.begin() + taken);
+				rows = RouteRows{};
+				run.touched = origin != 0; // As `fire` leaves it.
+			}
+		size_t reused = held.size() - before, learnFrom = held.size();
+		if (!learned.problem.empty())
+			std::cerr << "learned: " << learned.problem << std::endl;
+		learned.problem.clear();
 		if (!Pulse::PlugAnswer(circuits, sockets, (uint32_t)tokens.size() - 1, error))
 		{
 			PrintError(error);
@@ -786,10 +1022,52 @@ int main(int argc, char** argv)
 		{
 			collect(work, layer);
 		};
-		std::vector<int32_t> fresh(tokens.begin() + held.size(), tokens.end());
 		g_stop = false; // Before `start`: who reads it may already want to stop.
-		PrintLine("{\"event\":\"start\",\"held\":" + std::to_string(held.size()) + ",\"new\":" + std::to_string(fresh.size()) + "}");
+		PrintLine("{\"event\":\"start\",\"held\":" + std::to_string(held.size()) + ",\"new\":" + std::to_string(tokens.size() - held.size()) + (learned.on ? ",\"reused\":" + std::to_string(reused) + ",\"load_seconds\":" + WriteReal(reused ? learned.loadSeconds : 0, 4) : "") + "}");
+		size_t toRead = tokens.size() - held.size(), alreadyRead = 0;
+		double firstSeconds = 0;
+		if (uint32_t shared = pure ? FindShared(learned, tokens, origin, (uint32_t)held.size()) : 0)
+		{
+			// Another text started like this one: the common part is read first and gets a place. The token this makes is not run and not kept.
+			std::vector<int32_t> common(tokens.begin() + held.size(), tokens.begin() + shared);
+			PredictOptions once = options;
+			PredictResult result;
+			once.generate = 1;
+			if (!RunPredict(run, common, once, nullptr, result, error, nullptr, [&](uint32_t done) { PrintLine("{\"event\":\"reading\",\"done\":" + std::to_string(done) + ",\"of\":" + std::to_string(toRead) + "}"); }) || !result.finite || run.position != shared)
+			{
+				forget();
+				PrintError(!error.empty() ? error : "the common beginning was not read well");
+				error.clear();
+				continue;
+			}
+			alreadyRead = common.size();
+			firstSeconds = result.promptSeconds;
+			held.assign(tokens.begin(), tokens.begin() + shared);
+			matchRows();
+			SavePlace(learned, run, held, origin, true);
+		}
+		std::vector<int32_t> fresh(tokens.begin() + held.size(), tokens.end());
+		PathGuesser paths;
+		uint32_t rooms = GetExpertCache().open / (4 * std::max(1u, model.config.expertsUsed)); // Tokens whose experts the cache takes together (RunExpertsBlock).
+		bool guessing = pure && learnGuesses > 0 && circuits.rules.all.list.empty() && (cacheGb <= 0 || rooms > 1);
+		if (guessing)
+		{
+			LearnPaths(learned, tokens, learnFrom);
+			learnFrom = tokens.size();
+			StartPathGuesser(paths, learned, tokens, fresh.size());
+			options.most = cacheGb <= 0 ? learnGuesses : std::min(learnGuesses, rooms - 1);
+			options.check = GetCheckCost(learned.numbers);
+			if (options.check > LEARN_DEAR)
+			{
+				options.check = LEARN_DEAR;
+				options.most = learned.numbers.answers % LEARN_TRY == LEARN_TRY - 1 ? std::min(options.most, LEARN_TRY_MOST) : 0;
+			}
+			learned.numbers.answers++;
+			options.ask = 0; // Asking costs nothing.
+			options.learn = false; // The paths count their own right and wrong.
+		}
 		PredictResult result;
+		uint64_t residentAtStart = g_residentMatrices;
 		size_t told = 0;
 		double seconds = 0;
 		const char* reason = "limit";
@@ -803,15 +1081,17 @@ int main(int argc, char** argv)
 		{
 			seconds += round.seconds;
 			tell();
+			if (pure)
+				LearnRound(learned.numbers, round);
 			if (g_stop && !result.stopped)
 				throw StopAnswer{}; // Between two tokens: `run` holds all but the last one.
 		};
-		auto reading = [&](uint32_t done) { PrintLine("{\"event\":\"reading\",\"done\":" + std::to_string(done) + ",\"of\":" + std::to_string(fresh.size()) + "}"); };
+		auto reading = [&](uint32_t done) { PrintLine("{\"event\":\"reading\",\"done\":" + std::to_string(alreadyRead + done) + ",\"of\":" + std::to_string(toRead) + "}"); };
 		bool good = true;
 		try
 		{
-			good = circuits.rules.all.list.empty() ? RunPredict(run, fresh, options, nullptr, result, error, progress, reading)
-				: Pulse::PredictWithRules(circuits, run, tokens, fresh, options, result, error, progress, reading);
+			good = circuits.rules.all.list.empty() ? RunPredict(run, fresh, options, guessing ? &paths.guesser : nullptr, result, error, progress, reading, tell)
+				: Pulse::PredictWithRules(circuits, run, tokens, fresh, options, result, error, progress, reading, tell);
 			reason = result.stopped ? "stop" : "limit";
 		}
 		catch (const StopAnswer&)
@@ -829,7 +1109,42 @@ int main(int argc, char** argv)
 			continue;
 		}
 		matchRows();
-		PrintLine(std::string("{\"event\":\"end\",\"reason\":\"") + reason + "\",\"tokens\":" + std::to_string(result.tokens.size()) + ",\"read_seconds\":" + WriteReal(result.promptSeconds, 5) + ",\"seconds\":" + WriteReal(seconds, 5) + "}");
+		std::string parts, totals;
+		for (int i = 0; i < PART_COUNT; i++)
+		{
+			parts += std::string(",\"") + PART_NAMES[i] + "\":" + WriteReal(1000 * result.answerParts[i] / std::max<size_t>(1, result.rounds.size()), 4);
+			totals += std::string(i ? ",\"" : "\"") + PART_NAMES[i] + "\":" + WriteReal(result.answerParts[i], 7);
+		}
+		std::string readParts; // Seconds of each part while the question was read.
+		for (int i = 0; i < PART_COUNT; i++)
+			readParts += std::string(",\"") + PART_NAMES[i] + "\":" + WriteReal(result.promptParts[i], 4);
+		if (knob("PARTS", 1) > 0) PrintLine("{\"event\":\"read_parts\",\"experts\":" + std::to_string(result.promptExperts) + ",\"disk_gb\":" + WriteReal(result.promptDisk / 1e9, 4) + ",\"right\":" + std::to_string(result.promptRight) + ",\"guessed\":" + std::to_string(result.promptGuessed) + ",\"total\":" + WriteReal(result.promptSeconds, 5) + readParts + "}");
+		if (knob("PARTS", 1) > 0) PrintLine("{\"event\":\"parts\",\"rounds\":" + std::to_string(result.rounds.size()) + ",\"hits\":" + std::to_string(cache.hits) + ",\"early\":" + std::to_string(cache.early) + ",\"misses\":" + std::to_string(cache.misses) + parts + ",\"unit\":\"ms_per_round\",\"decode_tokens\":" + std::to_string(result.tokens.empty() ? 0 : result.tokens.size() - 1) + ",\"total_seconds\":{" + totals + "}}");
+		if (GetResources().open) PrintLine(WriteResources());
+		if (GetExpertHomes().open) PrintLine(WriteExpertHomes());
+		if (GetCardChoices().output.on) PrintLine(WriteCardChoices());
+		uint32_t right = 0, guesses = 0;
+		for (const PredictRound& round : result.rounds)
+			right += round.accepted, guesses += round.guesses;
+		result.promptSeconds += firstSeconds;
+		PrintLine(std::string("{\"event\":\"end\",\"gpu_matrices\":") + std::to_string(g_residentMatrices-residentAtStart) + ",\"reason\":\"" + reason + "\",\"tokens\":" + std::to_string(result.tokens.size()) + ",\"read_seconds\":" + WriteReal(result.promptSeconds, 5) + ",\"seconds\":" + WriteReal(seconds, 5) + (learned.on ? ",\"reused\":" + std::to_string(reused) + ",\"guesses\":" + std::to_string(guesses) + ",\"right\":" + std::to_string(right) : "") + "}");
+		// The answer is out: what it taught goes to the files now.
+		if (pure)
+		{
+			if (toRead >= LEARN_LEAST)
+			{
+				learned.numbers.readSeconds += result.promptSeconds;
+				learned.numbers.readTokens += toRead;
+			}
+			LearnPaths(learned, held, learnFrom);
+			SavePlace(learned, run, held, origin, false);
+			SavePaths(learned);
+			if (!learned.problem.empty())
+				std::cerr << "learned: " << learned.problem << std::endl;
+		}
 	}
+	CloseExpertHomes();
+	if (GetCardLink().open)
+		std::cerr << "card: output products " << GetCardOutput().products << ", rows added again " << GetCardOutput().again << ", refused " << GetCardOutput().refused << "; linear products " << GetCardLinear().products << ", rows added again " << GetCardLinear().again << ", refused " << GetCardLinear().refused << "; experts from the card " << cache.fromCard << ", resident GPU matrices " << g_residentMatrices << ", whole reads " << cache.wholeLoads << ", pieces in " << GetCardStore().saves << ", out " << GetCardStore().loads << ", failed " << GetCardStore().failures << std::endl;
 	return 0;
 }

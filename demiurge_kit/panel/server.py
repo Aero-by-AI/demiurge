@@ -3,6 +3,7 @@ Made from the chat of memories (context_inject/panel) and the circuits of the ch
 import atexit, json, os, pathlib, re, signal, sys, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import engine
+from math_answer import math_answer, math_notes, write_notes
 from tokenizer import Tokenizer, Writer
 
 HERE, ROOT = pathlib.Path(__file__).resolve().parent, engine.ROOT
@@ -11,6 +12,8 @@ BIND, HOSTS = os.environ.get("BIND", "127.0.0.1"), os.environ.get("HOSTS", "").s
 CONTEXT, ANSWER = int(os.environ.get("CONTEXT", 32768)), 2048  # Tokens of the whole conversation, and of one answer at most.
 TAIL = int(os.environ.get("TAIL", 512))  # Tokens of the end of a slept conversation read before its circuit fires: only what they leave in the linear memory stays. 0: the circuit alone.
 MOST = int(os.environ.get("MOST_MEMORIES", 2))  # Memories in one conversation. Measured: two are used well, four are mixed up.
+CALCULATOR = os.environ.get("CALCULATOR", "1")  # 1: a message that is only a calculation is answered here. 2: the calculations inside a longer one also go to the model done. 0: all goes to the model.
+ELSEWHERE = " It was made with another file of this model (another compression, or a fine-tune with the same name)."  # The engine tells it (ModelMark.h); one of another model it refuses.
 SAVED, SETTINGS = ROOT / "conversation.json", ROOT / "settings.json"  # SETTINGS: the path of the model.
 CIRCUITS, MEMORIES = ROOT / "circuits", ROOT / "memory"  # NAME.circuit stays in the weights until it is taken out; NAME.fire is a memory, which fires once.
 
@@ -40,14 +43,14 @@ class Chat:
     def __init__(self):
         self.change = threading.Condition(); self.version = 1
         self.state, self.reading, self.messages, self.ids = "opening", 0, [], []
-        self.engine = None; self.cancelled = False; self.model = ""; self.problem = ""; self.plugs = []; self.memory = None; self.asleep = None; self.slept = 0; self.facts = []; self.circuits = {}  # circuits: file that is in -> the names of its circuits.
+        self.engine = None; self.cancelled = False; self.model = ""; self.problem = ""; self.plugs = []; self.memory = None; self.asleep = None; self.slept = 0; self.facts = []; self.circuits = {}; self.device, self.wanted_device = {}, None  # device: where the experts are multiplied. circuits: file that is in -> the names of its circuits.
 
     def tell(self, **values):
         with self.change:
             for k, v in values.items(): setattr(self, k, v)
             self.version += 1; self.change.notify_all()
 
-    def show(self): return dict(version=self.version, state=self.state, reading=self.reading, messages=self.messages, used=len(self.ids), context=CONTEXT, problem=self.problem, model=self.model, plugs=self.plugs, circuits=list(self.circuits), files=sorted(p.stem for p in CIRCUITS.glob('*.circuit')), memory=self.memory and {k: v for k, v in self.memory.items() if k != 'tail'}, kept=self.names(), first=[k for k in self.names() if self.starts(k)], most=MOST, asleep=bool(self.asleep))
+    def show(self): return dict(version=self.version, expert_device=self.device, state=self.state, reading=self.reading, messages=self.messages, used=len(self.ids), context=CONTEXT, problem=self.problem, model=self.model, plugs=self.plugs, circuits=list(self.circuits), files=sorted(p.stem for p in CIRCUITS.glob('*.circuit')), memory=self.memory and {k: v for k, v in self.memory.items() if k != 'tail'}, kept=self.names(), first=[k for k in self.names() if self.starts(k)], most=MOST, asleep=bool(self.asleep))
 
     def wait(self, version):
         with self.change:
@@ -159,7 +162,7 @@ class Chat:
         got = self.order(f"fire memory/{self.memory['name']}.fire")
         if got["event"] != "fire": raise ValueError("the memory did not go in: " + str(got.get("error")))
         if not got["weights_same"]: raise ValueError("the weights did not come back the same after firing")
-        self.memory["seconds"] = got["seconds"]
+        self.memory["seconds"] = got["seconds"]; self.memory["elsewhere"] = bool(got.get("told"))
 
     def warm(self):
         """Reads the kept conversation now, so that the first message does not wait for it. The one token it makes is thrown away."""
@@ -177,6 +180,9 @@ class Chat:
         self.engine = engine.start(self.program, self.model, CONTEXT, os.environ.get("THREADS") or engine.cores(), os.environ.get("CACHE_GB", "2.2"))
         first = json.loads(self.engine.stdout.readline() or '{"event":"error","error":"the engine closed"}')
         if first["event"] != "ready": raise RuntimeError(first.get("error"))
+        device = self.order("expert_device")
+        if device.get("available") and self.wanted_device: device = self.order("expert_device " + self.wanted_device)  # A new engine: the choice goes back.
+        self.device = device if device["event"] == "expert_device" else {}
         for p in self.plugs: self.order("plug " + p)  # A new engine: what was plugged goes back.
         for name in list(self.circuits):
             got = self.order(f"pulse circuits/{name}.circuit")
@@ -188,7 +194,47 @@ class Chat:
         return json.loads(self.engine.stdout.readline() or '{"event":"error","error":"the engine closed"}')
 
     KINDS = {"cabeca": "head", "cabeça": "head", "especialista": "expert", "comum": "shared"}  # The Portuguese words of the first version still work.
-    OLD = {"/peca": "/plug", "/injetar": "/inject", "/remover": "/remove", "/lembrar": "/remember", "/somar": "/add", "/esquecer": "/forget", "/gravar": "/record"}
+    OLD = {"/peca": "/plug", "/injetar": "/inject", "/remover": "/remove", "/lembrar": "/remember", "/somar": "/add", "/esquecer": "/forget", "/gravar": "/record", "/aprendizado": "/learned"}
+    def learned(self, text):
+        """`/learned`, typed by the user: what the engine keeps of this model, and what it saved. `/learned forget` erases it."""
+        with self.change:
+            if self.state != "ready": return "Demiurge is still busy."
+            self.state = "tool"
+        try:
+            got = self.order("learned forget" if text.split()[1:] in (["forget"], ["apagar"]) else "learned")
+            if not got.get("on"): return "This engine is not learning: it has no folder (LEARN_DIR), or another Demiurge already uses the folder of this model."
+            self.messages.append(dict(role="tool", name="", args={}, wrong=False, text=f"Learned with {got['model']}: {got['places']} places of conversations and {got['paths']:,} paths of words, in {got['bytes'] / 1e6:.0f} MB. It took up {got['reused']:,} tokens without reading them again, about {got['saved_seconds_estimate']:.0f} s saved. Right guesses: {got['right']:,} of {got['guesses']:,}. To erase what was learned with this model: /learned forget")); self.save()
+        except (OSError, ValueError, KeyError) as e: self.restart(); return f"{type(e).__name__}: {e}"
+        finally: self.tell(state="ready")
+
+    def stamp(self, text):
+        """`/stamp NAME`, typed by the user: writes in a circuit or a memory that it is good for the model that is open. One with no mark, or of another model, is refused until then."""
+        name = text.partition(" ")[2].strip().removeprefix("circuits/").removeprefix("memory/").removesuffix(".circuit").removesuffix(".fire")
+        file = next((f for f in [f"circuits/{p.name}" for p in CIRCUITS.glob("*.circuit") if p.stem == name] + [f"memory/{k}.fire" for k in self.names() if k == name]), None)
+        if not file: return f"There is no circuit and no memory called {name}." if name else "Use: /stamp NAME, of a circuit or of a memory that was made for this model."
+        with self.change:
+            if self.state != "ready": return "Demiurge is still busy."
+            self.state = "tool"
+        try:
+            got = self.order("stamp " + file)
+            if got["event"] != "stamp": return str(got.get("error"))
+            self.messages.append(dict(role="tool", name="", args={}, wrong=False, text=f"{name} " + ("now says" if got["added"] else "already said") + f" that it is good for {got['model']}.")); self.save()
+        except (OSError, ValueError, KeyError) as e: self.restart(); return f"{type(e).__name__}: {e}"
+        finally: self.tell(state="ready")
+
+    def choose_device(self, target):
+        """Where the experts are multiplied: cpu, or gpu when the engine opened a card that can."""
+        if target not in ("cpu", "gpu"): return "Choose CPU or GPU."
+        with self.change:
+            if self.state != "ready": return "Demiurge is still busy."
+            self.state = "tool"
+        try:
+            got = self.order("expert_device " + target)
+            if got["event"] != "expert_device": return str(got.get("error"))
+            self.device, self.wanted_device = got, target
+        except (OSError, ValueError) as e: self.restart(); return f"{type(e).__name__}: {e}"
+        finally: self.tell(state="ready")
+
     def plug(self, text):
         """`/plug`, typed by the user: strength of a head or of an expert, straight in the engine. The model is not told."""
         words = text.split()[1:]
@@ -227,7 +273,7 @@ class Chat:
                 if got["event"] != "circuits": return f"{found} did not go in: {got.get('error')}"
                 new = [c for c in got["circuits"] if c["name"] not in before]; self.circuits[found] = [c["name"] for c in new]
                 does = [(sum(c[k] for c in new), what) for k, what in (("weights", "changes in the weights"), ("always", "pieces with another strength"), ("last_word", "pieces changed only on the last word of the question"), ("rules", "rules during the answer"))]
-                said = f"Injected: {found} ({', '.join(f'{what}: {n}' for n, what in does if n)}). In effect from the next words on, until /remove {found}."
+                said = f"Injected: {found} ({', '.join(f'{what}: {n}' for n, what in does if n)}). In effect from the next words on, until /remove {found}." + (ELSEWHERE if got.get("told") else "")
             else:
                 gone = [found] if name else list(self.circuits)
                 for g in gone:
@@ -285,7 +331,7 @@ class Chat:
                 talk = MEMORIES / f"{name}.json"; told = json.loads(talk.read_text("utf-8")) if talk.exists() else {}; self.facts = told.get("facts", [])  # A slept talk brings its facts, for the next sleep.
                 self.memory = dict(name=name, **read_shape(name), system=bool(told.get("system")), tail=self.ending(told)); began = time.time(); self.fire()
                 self.ids = self.symbols() + (self.first if self.memory["system"] else [])  # system: solved to be followed by the system turn.
-                tell(said + f"Memory {name}: the circuit went into the weights, fired once and came out in {time.time() - began:.0f} s. The weights are the same as before. The context has {len(self.ids)} positions and not one word of the text.{self.tail_note()}")
+                tell(said + f"Memory {name}: the circuit went into the weights, fired once and came out in {time.time() - began:.0f} s. The weights are the same as before. The context has {len(self.ids)} positions and not one word of the text.{self.tail_note()}" + (ELSEWHERE if self.memory["elsewhere"] else ""))
             self.save()
         except Exception as e:
             self.messages, self.ids, self.memory, self.asleep, self.slept, self.facts = previous
@@ -391,6 +437,8 @@ class Chat:
         order = text.split()[0]
         if order in self.OLD: text = self.OLD[order] + text[len(order):]; order = self.OLD[order]
         if order == "/plug": return self.plug(text)
+        if order == "/learned": return self.learned(text)
+        if order == "/stamp": return self.stamp(text)
         if order in ("/inject", "/remove"): return self.put_circuit(text)
         if order in ("/remember", "/add", "/forget", "/record"): return self.circuit(text)
         said = re.sub(r"[^a-zà-ú ]", "", text.lower()).strip()
@@ -398,10 +446,16 @@ class Chat:
         if self.asleep: return "It is asleep. Press Wake up."
         with self.change:
             if self.state != "ready": return "Demiurge is still busy."
-            ids = (self.ids or self.first) + self.turn(text); room = CONTEXT - len(ids)
+            exact = math_answer(text) if CALCULATOR != "0" else None; notes = write_notes(math_notes(text)) if exact is None and CALCULATOR == "2" else ""
+            ids = (self.ids or self.first) + self.turn(text + notes); room = CONTEXT - len(ids)
             if room < 16: return f"It does not fit: the conversation would reach {len(ids)} of {CONTEXT} tokens. Start a new conversation or shorten the message."
-            self.state, self.reading, self.cancelled = "reading", 0, False
-        self.messages += [dict(role="user", text=text), dict(role="assistant", text="")]
+            answer = self.tokenizer.encode(exact) + self.after if exact is not None else []
+            self.state = "tool" if exact is not None and len(answer) <= room else "reading"
+            self.reading, self.cancelled = 0, False
+        if self.state == "tool":  # The model reads the question and the answer with the next message.
+            self.ids = ids + answer; self.messages += [dict(role="user", text=text), dict(role="assistant", text=exact, source="math_calculator")]
+            return self.save_and_finish()
+        self.messages += [dict(role="user", text=text, **(dict(calculated=notes.strip()[13:-1]) if notes else {})), dict(role="assistant", text="")]
         self.tell(); threading.Thread(target=self.answer, args=(ids,), daemon=True).start()
 
     def answer(self, ids):
@@ -423,7 +477,8 @@ class Chat:
                     made += e["ids"]; message["text"] += "".join(writer.add(i) for i in e["ids"] if i != self.end)
                     message.update(read_seconds=e["read_seconds"], seconds=e["seconds"], tokens=len(made)); self.tell(state="writing", ids=ids + made)
                     if self.cancelled: engine.stop_answer(self.engine)
-                elif kind == "end": message["reason"] = e["reason"]; break
+                elif kind in ("read_parts", "parts", "resources", "homes", "card_choice"): continue  # Notices of the engine (PARTS, RESOURCES, HOMES).
+                elif kind == "end": message.update(reason=e["reason"], gpu_matrices=e.get("gpu_matrices", 0)); break
                 else: raise RuntimeError(e.get("error"))
             else: raise RuntimeError("the engine closed in the middle of the answer")
             message["text"] += writer.end()
@@ -474,7 +529,7 @@ class Handler(BaseHTTPRequestHandler):
         if size > 1 << 20: self.close_connection = True; return self.reply(b"{}", status=413)
         try: body = json.loads(self.rfile.read(size) or b"{}")
         except ValueError: return self.reply(b"{}", status=400)
-        calls = {"/send": lambda: chat.send(str(body.get("text", ""))), "/stop": chat.stop, "/new": chat.clear, "/model": lambda: chat.choose(str(body.get("path", "")))}
+        calls = {"/expert-device": lambda: chat.choose_device(body.get("device")), "/send": lambda: chat.send(str(body.get("text", ""))), "/stop": chat.stop, "/new": chat.clear, "/model": lambda: chat.choose(str(body.get("path", "")))}
         if self.path not in calls: return self.reply(b"{}", status=404)
         problem = calls[self.path](); self.reply(json.dumps(dict(problem=problem), ensure_ascii=False).encode())
 
@@ -482,6 +537,6 @@ if __name__ == "__main__":
     chat = Chat(); server = ThreadingHTTPServer((BIND, PORT), Handler); server.daemon_threads = True
     for s in ("SIGTERM", "SIGHUP", "SIGINT", "SIGBREAK"):
         if hasattr(signal, s): signal.signal(getattr(signal, s), lambda *a: sys.exit(0))
-    atexit.register(lambda: chat.engine and chat.engine.kill())
+    atexit.register(lambda: chat.engine and engine.close(chat.engine, chat.state == "writing"))
     threading.Thread(target=chat.begin, daemon=True).start()
     print(f"Demiurge: http://127.0.0.1:{PORT}\nClose this window to switch it off and free the memory.", flush=True); server.serve_forever()

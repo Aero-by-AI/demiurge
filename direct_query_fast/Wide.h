@@ -49,6 +49,8 @@ WIDE Whole AddWholes(Whole x, Whole y) { return { _mm256_add_epi32(x.a, y.a), _m
 WIDE Whole SubWholes(Whole x, Whole y) { return { _mm256_sub_epi32(x.a, y.a), _mm256_sub_epi32(x.b, y.b) }; }
 WIDE Whole SubShorts(Whole x, Whole y) { return { _mm256_sub_epi16(x.a, y.a), _mm256_sub_epi16(x.b, y.b) }; }
 WIDE Whole MulShorts(Whole x, Whole y) { return { _mm256_mullo_epi16(x.a, y.a), _mm256_mullo_epi16(x.b, y.b) }; }
+WIDE Whole MulWholes(Whole x, Whole y) { return { _mm256_mullo_epi32(x.a, y.a), _mm256_mullo_epi32(x.b, y.b) }; }
+WIDE Whole AddShortProducts(Whole x, Whole y) { return { _mm256_madd_epi16(x.a, y.a), _mm256_madd_epi16(x.b, y.b) }; }
 WIDE Whole AndBits(Whole x, Whole y) { return { _mm256_and_si256(x.a, y.a), _mm256_and_si256(x.b, y.b) }; }
 WIDE Whole ShiftShortsRight(Whole x, int n) { return { _mm256_srli_epi16(x.a, n), _mm256_srli_epi16(x.b, n) }; }
 WIDE Whole ShiftWholesLeft(Whole x, int n) { return { _mm256_slli_epi32(x.a, n), _mm256_slli_epi32(x.b, n) }; }
@@ -94,6 +96,8 @@ WIDE __m128i TakeLowBytes(Whole x)
 WIDE Real LoadReal(const void* p) { return { _mm256_loadu_ps((const float*)p), _mm256_loadu_ps((const float*)p + 8) }; }
 WIDE Real FillReal(float v) { return { _mm256_set1_ps(v), _mm256_set1_ps(v) }; }
 WIDE Real AddReal(Real x, Real y) { return { _mm256_add_ps(x.a, y.a), _mm256_add_ps(x.b, y.b) }; }
+WIDE Real MulReal(Real x, Real y) { return { _mm256_mul_ps(x.a, y.a), _mm256_mul_ps(x.b, y.b) }; }
+WIDE void StoreReal(float* p, Real x) { _mm256_storeu_ps(p, x.a); _mm256_storeu_ps(p + 8, x.b); }
 WIDE Real SubReal(Real x, Real y) { return { _mm256_sub_ps(x.a, y.a), _mm256_sub_ps(x.b, y.b) }; }
 WIDE Real DivReal(Real x, Real y) { return { _mm256_div_ps(x.a, y.a), _mm256_div_ps(x.b, y.b) }; }
 WIDE Real MaxReal(Real x, Real y) { return { _mm256_max_ps(x.a, y.a), _mm256_max_ps(x.b, y.b) }; }
@@ -131,6 +135,7 @@ WIDE Double LoadDouble(const double* p) { return { _mm256_loadu_pd(p), _mm256_lo
 WIDE void StoreDouble(double* p, Double x) { _mm256_storeu_pd(p, x.a); _mm256_storeu_pd(p + 4, x.b); }
 WIDE Double FillDouble(double v) { return { _mm256_set1_pd(v), _mm256_set1_pd(v) }; }
 WIDE Double AddDouble(Double x, Double y) { return { _mm256_add_pd(x.a, y.a), _mm256_add_pd(x.b, y.b) }; }
+WIDE Double SubDouble(Double x, Double y) { return { _mm256_sub_pd(x.a, y.a), _mm256_sub_pd(x.b, y.b) }; }
 WIDE Double MulDouble(Double x, Double y) { return { _mm256_mul_pd(x.a, y.a), _mm256_mul_pd(x.b, y.b) }; }
 WIDE Double MulAddDouble(Double x, Double y, Double z) { return { _mm256_fmadd_pd(x.a, y.a, z.a), _mm256_fmadd_pd(x.b, y.b, z.b) }; }
 WIDE Double SizeDouble(Double x) { __m256d sign = _mm256_set1_pd(-0.0); return { _mm256_andnot_pd(sign, x.a), _mm256_andnot_pd(sign, x.b) }; }
@@ -163,6 +168,9 @@ WIDE double SumDouble(Double x)
 #define _mm512_sub_epi32(x, y) wide::SubWholes(x, y)
 #define _mm512_sub_epi16(x, y) wide::SubShorts(x, y)
 #define _mm512_mullo_epi16(x, y) wide::MulShorts(x, y)
+#define _mm512_mullo_epi32(x, y) wide::MulWholes(x, y)
+#define _mm512_madd_epi16(x, y) wide::AddShortProducts(x, y)
+#define _mm512_storeu_si512(p, x) wide::StoreWhole(p, x)
 #define _mm512_and_si512(x, y) wide::AndBits(x, y)
 #undef _mm512_srli_epi16
 #define _mm512_srli_epi16(x, n) wide::ShiftShortsRight(x, n)
@@ -191,6 +199,8 @@ WIDE double SumDouble(Double x)
 #define _mm512_maskz_loadu_ps(mask, p) wide::LoadSome(mask, p)
 #define _mm512_set1_ps(v) wide::FillReal(v)
 #define _mm512_add_ps(x, y) wide::AddReal(x, y)
+#define _mm512_mul_ps(x, y) wide::MulReal(x, y)
+#define _mm512_storeu_ps(p, x) wide::StoreReal(p, x)
 #define _mm512_load_ps(p) wide::LoadReal(p)
 #define _mm512_sub_ps(x, y) wide::SubReal(x, y)
 #define _mm512_div_ps(x, y) wide::DivReal(x, y)
@@ -214,6 +224,7 @@ WIDE double SumDouble(Double x)
 #define _mm512_store_pd(p, x) wide::StoreDouble(p, x)
 #define _mm512_set1_pd(v) wide::FillDouble(v)
 #define _mm512_add_pd(x, y) wide::AddDouble(x, y)
+#define _mm512_sub_pd(x, y) wide::SubDouble(x, y)
 #define _mm512_mul_pd(x, y) wide::MulDouble(x, y)
 #define _mm512_fmadd_pd(x, y, z) wide::MulAddDouble(x, y, z)
 #define _mm512_abs_pd(x) wide::SizeDouble(x)

@@ -42,6 +42,7 @@ def cores():
 
 def start(engine, model, context, threads, cache):
     env = {**os.environ, "OMP_NUM_THREADS": str(threads), "GOMP_SPINCOUNT": "2000", "CACHE_GB": str(cache)}
+    env.setdefault("LEARN_DIR", str(ROOT / "learned"))  # One folder for each model in it. LEARN_DIR= (empty) in the environment: nothing is learned.
     return subprocess.Popen([*engine, model, str(context)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8", env=env, cwd=ROOT)  # In ROOT: the files are told by short names, with no space in them.
 
 def stop_answer(process):
@@ -49,3 +50,13 @@ def stop_answer(process):
     if not WINDOWS: return process.send_signal(signal.SIGUSR1)
     k = ctypes.windll.kernel32; k.OpenEventW.restype = ctypes.c_void_p; event = k.OpenEventW(2, False, f"Local\\demiurge-stop-{process.pid}")  # The engine waits for it (port/posix.h).
     if event: k.SetEvent(ctypes.c_void_p(event)); k.CloseHandle(ctypes.c_void_p(event))
+
+def close(process, writing=False, most=5):
+    """Lets the engine finish what it is writing to the files (what it learned goes out after the answer), and only then ends it."""
+    if process.poll() is not None: return
+    try:
+        if writing: stop_answer(process)
+        process.stdin.close(); process.wait(most)  # With nothing more to be asked, it leaves by itself.
+    except (OSError, ValueError, subprocess.TimeoutExpired): pass
+    if process.poll() is None: process.kill()
+    process.wait()

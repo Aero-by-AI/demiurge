@@ -69,6 +69,37 @@ inline double SumProducts(const float* a, const float* b, uint64_t count)
 	return sum;
 }
 
+// The strict order for weights in blocks of 256 and an input already rounded: each block of 32 gives the sum of code * input
+// times its scale, then less the sum of the input times its low. Both are exact in a double; the additions go block by block.
+inline double SumKRow(uint32_t type, const uint8_t* row, const float* x, uint64_t cols)
+{
+	double sum = 0;
+	KBlock block;
+	uint64_t bytes = GetRowBytes(type, K_BLOCK);
+	for (uint64_t base = 0; base < cols; base += K_BLOCK, row += bytes)
+	{
+		OpenKBlock(type, row, block);
+		double d = DecodeHalf(block.d), dmin = DecodeHalf(block.dmin);
+		for (uint32_t b = 0; b < 8; b++)
+		{
+			double products = 0, inputs = 0;
+			for (uint32_t i = b * 32; i < b * 32 + 32; i++)
+			{
+				products += (double)(type == TYPE_Q6_K ? block.scales[i / 16] * block.codes[i] : block.codes[i]) * (double)x[base + i];
+				inputs += (double)x[base + i];
+			}
+			if (type == TYPE_Q6_K)
+			{
+				sum += d * products;
+				continue;
+			}
+			sum += d * (double)block.scales[b] * products;
+			sum -= dmin * (double)block.lows[b] * inputs;
+		}
+	}
+	return sum;
+}
+
 // y[row] = W[expert][row] . x. halfWeights: the router, which the engine uploads as half.
 #ifdef DQ_FAST_MATVEC
 // The library follows the decode storage only: Q8_0 weights take a quantized
@@ -108,13 +139,18 @@ inline void RunMatVec(Storage storage, const WeightView& w, uint64_t expert, con
 #endif
 	std::vector<float> quantized;
 	std::vector<float> row(w.cols);
-	if (storage == STORAGE_DECODE && w.type == TYPE_Q8_0)
+	if (storage == STORAGE_DECODE && TakesDigits(w.type))
 	{
 		QuantizeInput(x, w.cols, quantized);
 		x = quantized.data();
 	}
 	for (uint64_t r = 0; r < w.rows; r++)
 	{
+		if (storage == STORAGE_DECODE && IsKType(w.type))
+		{
+			y[r] = (float)SumKRow(w.type, GetWeightRow(w, expert, r), x, w.cols);
+			continue;
+		}
 		DecodeRow(w.type, GetWeightRow(w, expert, r), w.cols, row.data());
 		if (storage == STORAGE_DECODE && halfWeights)
 			RoundHalfList(row);

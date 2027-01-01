@@ -19,6 +19,7 @@
 #include <fstream>
 
 #include "../../pulse_language/src/PulseDemiurge.h"
+#include "ModelMark.h"
 
 #include <algorithm>
 #include <cmath>
@@ -958,10 +959,10 @@ inline uint64_t HashText(const std::string& text)
 	return HashBytes(HASH_START + text.size(), (const uint8_t*)words.data(), words.size());
 }
 
-// A compiled Pulse file, with a check and `note` in lines that the Pulse skips.
-inline bool WriteMemory(const std::string& path, const Pulse::Circuit& circuit, const std::string& note, uint64_t& bytes, std::string& error)
+// A compiled Pulse file, with a check, `note` and the mark of the model in lines that the Pulse skips.
+inline bool WriteMemory(const std::string& path, const Pulse::Circuit& circuit, const std::string& note, const ModelMark& mark, uint64_t& bytes, std::string& error)
 {
-	std::string text = "# " + note + "\n" + Pulse::WriteCircuit(circuit);
+	std::string text = "# " + note + "\n" + WriteMark(mark) + Pulse::WriteCircuit(circuit);
 	text = "pulse 1\n# check " + std::to_string(HashText(text)) + "\n" + text;
 	std::string part = path + ".part";
 	FILE* file = fopen(part.c_str(), "wb");
@@ -973,7 +974,8 @@ inline bool WriteMemory(const std::string& path, const Pulse::Circuit& circuit, 
 	return good;
 }
 
-inline bool ReadMemory(const std::string& path, Pulse::Circuit& circuit, std::string& note, std::string& error)
+// mine, told: of CheckMark. note: what WriteMemory got.
+inline bool ReadMemory(const std::string& path, const ModelMark* mine, Pulse::Circuit& circuit, std::string& note, std::string& told, std::string& error)
 {
 	std::ifstream in(path, std::ios::binary);
 	std::stringstream all;
@@ -987,6 +989,10 @@ inline bool ReadMemory(const std::string& path, Pulse::Circuit& circuit, std::st
 	std::istringstream lines(text);
 	std::string why;
 	if (!Pulse::ReadCircuits(lines, circuits, why) || circuits.size() != 1 || !circuits[0].always.empty() || !circuits[0].proofs.empty())
+		return false;
+	lines.clear();
+	lines.seekg(0);
+	if (!CheckMark(lines, path, mine, told, error))
 		return false;
 	circuit = std::move(circuits[0]);
 	note = text.substr(second + 1, text.find('\n', second + 1) - second - 1);

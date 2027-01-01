@@ -5,6 +5,7 @@
 
 #include <fstream>
 
+#include "../../direct_query/src/ModelMark.h"
 #include "../../direct_query/src/Predict.h"
 #include "SignalsDemiurge.h"
 
@@ -18,8 +19,8 @@ namespace Pulse
 		Sockets sockets;                // All that is plugged for one answer.
 	};
 
-	// All the circuits of the file, or none of them.
-	inline bool InjectFile(ChatCircuits& chat, const std::string& file, std::string& error)
+	// All the circuits of the file, or none of them. mine, told: of CheckMark.
+	inline bool InjectFile(ChatCircuits& chat, const std::string& file, const ModelMark* mine, std::string& told, std::string& error)
 	{
 		error.clear();
 		std::ifstream in(file);
@@ -27,6 +28,10 @@ namespace Pulse
 		if (!in)
 			error = "cannot open " + file;
 		if (!in || !ReadRuledCircuits(in, read, error))
+			return false;
+		in.clear();
+		in.seekg(0);
+		if (!CheckMark(in, file, mine, told, error))
 			return false;
 		if (read.empty())
 		{
@@ -102,7 +107,7 @@ namespace Pulse
 
 	// RunPredict of a conversation, with the rules that are in. whole: all its tokens. fresh: the ones that `run` has not read.
 	// The rules start again at each answer. At the end `run` holds all but the last word written, as after RunPredict.
-	inline bool PredictWithRules(ChatCircuits& chat, RunState& run, const Tokens& whole, const Tokens& fresh, const PredictOptions& options, PredictResult& result, std::string& error, const std::function<void(const PredictRound&)>& progress, const std::function<void(uint32_t)>& reading)
+	inline bool PredictWithRules(ChatCircuits& chat, RunState& run, const Tokens& whole, const Tokens& fresh, const PredictOptions& options, PredictResult& result, std::string& error, const std::function<void(const PredictRound&)>& progress, const std::function<void(uint32_t)>& reading, const std::function<void()>& firstToken = nullptr)
 	{
 		const ModelConfig& c = run.model->config;
 		double begin = GetSeconds();
@@ -150,6 +155,8 @@ namespace Pulse
 			if (result.tokens.size() == 1)
 			{
 				result.promptSeconds = GetSeconds() - begin;
+				if (firstToken && result.finite)
+					firstToken();
 				continue;
 			}
 			round.seconds = GetSeconds() - start;

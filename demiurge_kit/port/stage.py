@@ -11,7 +11,7 @@ def edit(name, *pairs):
 BOTH = "#if defined(__linux__) || defined(_WIN32)"
 s = (TO / "direct_query/src/Block.h").read_text("utf-8").replace("#ifdef __linux__\n#include <sys/mman.h>", "#ifdef __linux__ //\n#include <sys/mman.h>"); (TO / "direct_query/src/Block.h").write_text(s, "utf-8", newline="\n")
 edit("direct_query/src/Block.h", ("#ifdef __linux__\n", BOTH + "\n", 2))
-edit("direct_query/src/ExpertCache.h", ("#ifdef __linux__\n", BOTH + "\n", 2))
+edit("direct_query/src/ExpertCache.h", ("#ifdef __linux__\n", BOTH + "\n", 3))
 edit("direct_query/src/ExpertStream.h", ("#ifdef __linux__\n", BOTH + "\n", 1), ("\t\tfree(buffer);", "\t\t_aligned_free(buffer);", 2))
 edit("direct_query/src/GgufRead.h", ("\tCloseHandle(handle);\n\tfile.size = (uint64_t)size.QuadPart;\n", "\tCloseHandle(handle);\n\tfile.size = (uint64_t)size.QuadPart;\n\tif (file.data)\n\t\tfile.direct = OpenDirect(widePath.c_str());\n", 1), ("\t\tUnmapViewOfFile(file.data);\n", "\t\tUnmapViewOfFile(file.data);\n\t\tif (file.direct >= 0)\n\t\t\t_close(file.direct);\n", 1))
 edit("pulse_language/chat/dq_chat.cpp", ("signal(SIGUSR1, [](int) { g_stop = true; });", "WaitForStop([](int) { g_stop = true; });", 1))

@@ -6,8 +6,13 @@
 // GuessExperts goes ahead of the router: experts the layer will probably need are read while the
 // layer before still works. SetRoute then drops the ones nobody asked for and adds the missing
 // ones. A wrong guess costs disk, never the result.
+//
+// g_streamTake: another place that may have a piece, asked before the disk (ExpertPlan.h: the card).
+// Empty, every piece comes from the disk, as before.
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <cstdint>
 #include <cstdlib>
@@ -25,6 +30,10 @@ inline uint32_t g_streamSlots = 96;     // Experts in memory at a time.
 constexpr uint32_t STREAM_GROUP = 8;    // Experts multiplied together, at most.
 inline uint32_t g_streamReaders = 16;   // Reads waiting for the disk at a time. More than 16 slow this SSD down.
 constexpr uint64_t DISK_PAGE = 4096;
+inline std::atomic<uint32_t> g_streamReading{ 0 }; // Pieces the streams are reading from the disk now, all of them. While there is one, who fills the homes of the experts leaves the disk alone (ExpertPlan.h).
+// True: `buffer` has the bytes the file has for this piece of this expert, and the disk is not read. Never asked for a tensor edited in memory.
+inline std::atomic<bool (*)(const WeightView& w, uint32_t layer, uint32_t expert, int piece, uint8_t* buffer)> g_streamTake{ nullptr };
+inline std::atomic<void (*)(double ms)> g_streamTell{ nullptr }; // Hears how long the disk took with each piece.
 
 struct StreamEntry
 {
@@ -125,8 +134,19 @@ inline void RunReader(ExpertStream& s)
 		uint32_t expert = entry->expert;
 		bool mapped = s.mapped[view];
 		const MappedFile& file = s.file->shards[w.shard];
+		uint32_t layer = s.layer;
 		hold.unlock();
-		const uint8_t* data = ReadPiece(file, w, expert, mapped, buffer);
+		const uint8_t* data = buffer;
+		auto take = mapped ? nullptr : g_streamTake.load();
+		if (!take || !take(w, layer, expert, view, buffer))
+		{
+			auto start = std::chrono::steady_clock::now();
+			g_streamReading++;
+			data = ReadPiece(file, w, expert, mapped, buffer);
+			g_streamReading--;
+			if (auto tell = mapped ? nullptr : g_streamTell.load())
+				tell(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
+		}
 		hold.lock();
 		s.busy--;
 		entry->data[view] = data;

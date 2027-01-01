@@ -264,11 +264,13 @@ Seconds for the whole task with the program already open, median of 5 runs. In e
 
 What this says and what it does not:
 
-- **It is the case Demiurge was made for:** a model that does not fit in the memory. Where the model fits, the two were not compared.
+- **It is the case Demiurge was made for:** a model that does not fit in the memory. Where the whole model fits on the graphics card, Demiurge loses. On a Ryzen AI Max+ 395, same five tasks, median of 3 rounds, 01/01/2027: gufo 0.42 was 3.1 to 10.6 times faster and llama.cpp b13304 (Vulkan) 1.95 to 5.3 times, both with the guesser of the model; Demiurge had its experts stored on the card and most of its sums on the processor.
 - **llama.cpp ran with its best settings here**, found in a pilot before the round: 12 threads, no draft model, and the read-ahead of Linux at 128 KB. With the read-ahead at 8 MB, the value this WSL came up with, it wrote 0.13 tokens per second. Demiurge ran with 6 threads and its own cache of 6 GB.
 - **The long reading squeezes the memory:** in that task Demiurge pushed about 2.3 GB to the swap of Linux. It was still the faster one.
 - **Time only.** Both engines pick the most likely token, and their answers part after some tokens (in the conversation, at token 50). How far apart their scores are is in [At a glance](#at-a-glance).
 - One notebook, one model, no graphics card, energy not measured.
+
+**The same model in 4 bits** (`UD-Q4_K_XL`, 36.6 GB), on the same notebook with the large matrices of the linear layers on its NVIDIA card, clock of the card locked, against llama.cpp: 15% less time in the conversation, 10.4% less in the code and 3% **more** in the long text. This file ran **only on that notebook**, never on the AMD machine, and how good its answers are was not measured.
 
 ## How to use
 
@@ -287,13 +289,33 @@ sh start.sh              # http://127.0.0.1:8210
 Open the page and give the path of the `.gguf`: it is asked the first time. Then:
 
 - **Talk.** The panel picks the fastest engine your processor runs, applies the chat template, and reads only what is new in each message.
-- **Circuits.** A `.circuit` file (compiled by [Pulse Core](https://github.com/Aero-by-AI/pulse-core)) in `demiurge_kit/circuits` goes into the weights and comes out between two answers. `circuits/fome.circuit` is an example.
+- **Plain calculations** are answered by the panel, exactly and without the model ("What is 15% of 250?"). In doubt, the model answers. `CALCULATOR=0` turns it off; `CALCULATOR=2` also hands the model the calculations inside a longer message.
+- **It learns from use.** What was read is kept in `demiurge_kit/learned`, and a conversation opened again goes on without being read again. Type `/learned` to see what is kept and `/learned forget` to erase it. **These files hold the words of your conversations.** `LEARN_DIR=` (empty) turns it off.
+- **Circuits.** A `.circuit` file (compiled by [Pulse Core](https://github.com/Aero-by-AI/pulse-core)) in `demiurge_kit/circuits` goes into the weights and comes out between two answers. `circuits/fome.circuit` is an example. A circuit or a memory says which model it was made for, and another model refuses it. One made before this, or just compiled, says nothing and is refused too: if it is of the model that is open, `/stamp NAME` writes that in it.
 - **Memory.** Sleep turns the conversation held into a memory file in `demiurge_kit/memory`; wake fires it once on an empty engine, and it leaves. With one memory in, the buttons of the others say **Add**: a second one comes in and the conversation goes on (`/add NAME`). **No memory** takes them all out and starts again.
 - **Stop** cuts the answer after the word being made.
 
 Settings by environment: `CONTEXT=65536` (tokens of the conversation; 32,768 if not set), `BIND=0.0.0.0 HOSTS="name"` to serve other computers, `ENGINE=/path/demiurge` to choose the engine yourself, `TAIL=0` to wake with the circuit alone, `MOST_MEMORIES=3` to try more memories in one conversation. `sh start.sh 8300` changes the port.
 
-There are engines already compiled in `demiurge_kit/engine` (Linux, x86-64), made on Ubuntu 24.04. To try them without compiling: `chmod +x demiurge_kit/engine/*/demiurge`, with `libgomp` installed (`apt install libgomp1`). They need a C library of 2.38 or later (Ubuntu 24.04, Fedora 39, Debian 13); in an older system run `build.sh`, which also puts the C library beside each engine. Their last bits can differ from those of an engine you compile ([why](#at-a-glance)).
+There are engines already compiled in `demiurge_kit/engine` (Linux, x86-64), made on Ubuntu 24.04. To try them without compiling: `chmod +x demiurge_kit/engine/*/demiurge`, with `libgomp` installed (`apt install libgomp1`). They need a C library of 2.38 or later (Ubuntu 24.04, Fedora 39, Debian 13); in an older system run `build.sh`, which also puts the C library beside each engine. They were not made for a graphics card: for that, see below. Their last bits can differ from those of an engine you compile ([why](#at-a-glance)).
+
+**With a graphics card** (Linux; a card that can not hold the model helps too):
+
+```sh
+cd demiurge_kit
+bash build_card.sh                     # NVIDIA: only the driver is needed
+HIP_ARCH=gfx1151 bash build_card.sh    # AMD: also hipcc of ROCm; HIP_ARCH is the one of your card
+sh start-card.sh                       # http://127.0.0.1:8210
+```
+
+| What it does | Setting |
+|---|---|
+| The output matrix and the large matrices of the linear layers go to the card while the card is the faster one, judged as it runs | `CARD`, `CARD_LINEAR`, `RESOURCES` |
+| When it opens it times the disk and the card, and keeps the experts where they come faster: memory, card or SSD | `HOMES=auto`, `CARD_GB`, `CARD_RESERVE_GB` |
+| The cache of experts grows with the free memory and gives it back | `RESOURCES`, `CACHE_GB` (the most), `RESERVE_GB` (what stays free) |
+| The experts are multiplied on the card too. **Off at first**, AMD and `Q8_0` only; the page has the choice | `CARD_EXPERTS=1` |
+
+It starts off because, where we measured it again, it did not write faster and it read a long question much slower. Over the same five tasks, opened twice each way, with the same tokens: 15.9 and 18.4 tokens per second with the experts on the processor, 15.1 and 15.3 with them on the card; the first token of a question of 1,910 tokens took 10.5 s on the processor and 40 s on the card. The card only won or tied in the first answer, with the memory still cold. On AMD only the Radeon 8060S (`gfx1151`) was run; on NVIDIA, one notebook.
 
 ### 2. The engine alone
 
@@ -342,6 +364,8 @@ bash run_tests.sh
 
 By hand: `python3 direct_query/tools/make_tiny.py FOLDER` makes the models, and the first lines of each test say what to give it. Four programs are left out because they need more than this repository has: `test_bind`, `test_ops`, `test_step` and `dq_inspect` compare with gufo, so they want the sources of [gufo](https://github.com/gufo-org/gufo) 0.42 in `direct_query/gufo_ref` (then `direct_query/tools/build_linux.sh`). `test_device` and `test_fast_device` want an AMD card and ROCm.
 
+`CARD=1 bash run_tests.sh` also runs what needs the card of the machine, and `KFILES=FOLDER` the products in 4, 5 and 6 bits (`direct_query/tests/make_k.py` makes the folder, with the library of ggml).
+
 ## What it does
 
 | | What | Where |
@@ -360,7 +384,14 @@ By hand: `python3 direct_query/tools/make_tiny.py FOLDER` makes the models, and 
 | **Pulse Core circuits** | Compiled circuits go in and out of the open model by name, between two answers, and the conversation goes on. Rules act word by word. | `pulse_language/` |
 | **Memory in the weights** | What a conversation changes in the answers becomes a small change of the weights; the engine starts empty and answers as if it still held it. Or a circuit that fires once and leaves. | `Inject.h`, `FireOnce.h`, `Route.h`, `PulseMemory.h` |
 | **AMD and Intel** | AVX-512, AVX2 with AVX-VNNI and plain AVX2 from the same code. | `direct_query_fast/Wide.h`, `demiurge_kit/build.sh` |
-| **Graphics card** | Products on the card with the bits of the processor. Works; not fast enough yet. | `Device*.h`, `Fast*.h`, `src/maya` |
+| **Graphics card** | Output matrix, large linear matrices and, if you choose, the experts on the card, with the bits of the processor. NVIDIA by the driver alone, AMD by a small HIP module. | `Card*.h`, `CardHip.hip`, `ResidentExperts.h` |
+| **Whole layers on the card** | The first attempt, kept for study. Works; not fast enough. | `Device*.h`, `Fast*.h`, `src/maya` |
+| **Where the experts live** | Times the disk and the card when it opens and chooses memory, card or SSD. | `ExpertPlan.h`, `CardStore.h` |
+| **Memory that gives way** | The cache of experts grows and shrinks with the free memory of the machine. | `ResourceManager.h` |
+| **Learns from use** | The exact state at the end of each answer and at repeated beginnings, kept between two openings. The words are the same with it or without. | `Learned.h` |
+| **Says what it can not run** | A file with a tensor or a setting the engine does not use is refused by its name, in the place of a wrong answer. | `ModelBind.h` |
+| **Mark of the model** | A circuit or a memory of another model is refused. | `ModelMark.h` |
+| **4, 5 and 6 bits** | `Q4_K`, `Q5_K` and `Q6_K` experts. The 4-bit file ran only on the notebook. | `KQuants.h`, `KProducts.h` |
 | **Base and rest** | Each 8-bit weight cut in two: 4 bits in memory, 4 on the SSD, joined back exactly. | `Split.h`, `dq_split` |
 | **Panel and chat** | A page that opens a model, talks to it, puts circuits in and out, and puts a conversation to sleep and wakes it. | `demiurge_kit/panel`, `pulse_language/chat` |
 
@@ -386,6 +417,15 @@ Qwen4 35B in Q8_0, on the processor and the SSD of a Ryzen AI Max (16 threads), 
 - Memory: a text of 1,019 tokens takes 13.4 s with 24 GB and 28.9 s with **1 GB**.
 - Two answers in one pass: 1.55x; four: 2.17x.
 - The "before" of the long texts were measured earlier, with another load on the machine: the exact gain in the same condition was not measured.
+
+**With the card and with what it learned** (Ryzen AI Max+ 395 and its Radeon 8060S, Q8_0, 31/12/2026 and 01/01/2027; each row is its own small trial, with the same answer in both columns)
+
+| | Before | Now |
+|---|---|---|
+| Card for the output and the linear layers and an elastic cache of 6 GB, against the processor with a cache of 2.2 GB; one question, 16 tokens | 1.34 and 1.45 tokens/s | 2.99 and 3.58 |
+| Second question of a conversation, experts where they come faster (`HOMES=auto`) | 41.7 s | 15.4 s; the first question got 10 to 14% slower |
+| Opening again a conversation of 1,691 tokens, with what was learned | 22.2 s | 2.3 s; a new text is not faster |
+| Reading 1,910 tokens: compiled for this processor, one thread on each core | 13.4 s | 9.8 s |
 
 **Equality**
 
@@ -431,6 +471,9 @@ Qwen4 35B in Q8_0, on the processor and the SSD of a Ryzen AI Max (16 threads), 
 | `sleep`, `wake` | A route that makes the model say again all it holds. |
 | `probe`, `probes`, `aside` | Questions about what is held, to solve and to check a memory. |
 | `measure`, `nudge` | How far all that is in (changes, plugs, circuits without rules) moves the scores, beside the move of one last bit. |
+| `stamp FILE` | Write in a circuit or a memory that it is good for the model that is open. `model=any` after `pulse`, `inject`, `fire` or `add` takes it once without that. |
+| `learned`, `learned forget` | What was learned with this model; erase it. |
+| `expert_device cpu`, `expert_device gpu` | Where the experts are multiplied. |
 | `mark`, `back`, `held`, `state`, `weights` | Keep and come back to a place; hashes of the state and of the matrices. |
 
 ## The tools
@@ -455,12 +498,13 @@ Each is one program in `direct_query/tools` or `answer_trace/tools`, and prints 
 
 - **Runs on the real Qwen4:** the engine (AMD desktop and Intel notebook), guess and check, the kept reading, branches, sockets, the trace of the last word, the trace in blocks, its MCP server, Pulse circuits in and out, the wake thread, the fire-once memory in a small trial, the panel on AMD and on Intel.
 - **Only on small models so far:** base and rest (`Split.h`), the debugger with a tape (`synthetic_debugger/`).
-- **One family of models:** Qwen4 35B A3B in Q8_0. Other files are refused unless you pass `--any-shape`, which exists for the tiny test models.
-- **Linux only today.** The port to Windows is written (`demiurge_kit/port`) and was never compiled.
+- **One family of models:** Qwen4 35B A3B, in Q8_0 on both machines and in 4 bits (`UD-Q4_K_XL`) only on the notebook. Other files are refused unless you pass `--any-shape`, which exists for the tiny test models.
+- **Linux only today.** The port to Windows is written (`demiurge_kit/port`) and was never compiled. What the engine learns and the card are for Linux only.
+- **A conversation with two memories, or woken with the end of the last one, is not learned:** it is read again when the panel opens.
 - **The OpenAI-style server is only the one of the [four agents](#four-agents-at-once-with-gufo-inside)**, with gufo inside. The engine that runs from the disk has the panel, the orders on stdin and the tools.
 - **The memory is a trial.** The memory we tested in the panel remembers in part, and no final one was approved.
 - **Not proved:** that a circuit of weights corrects a wrong answer; the origin of an answer in the words of the question (the trace finds the pieces of the last word).
-- **Speed against the card:** about 28 words per second here, against 52 to 66 of gufo on the graphics card of the same machine.
+- **Speed against the card:** where the whole model fits on the card, gufo and llama.cpp are faster in everything we timed ([the numbers](#against-llamacpp)).
 
 ## What was tried and did not pass
 
@@ -487,7 +531,8 @@ Kept here so nobody tries it twice.
 | `synthetic_debugger/` | The debugger with a tape: record, go back, change, write on. |
 | `agents/` | The server of the four agents and its test, which needs no model. |
 | `gufo/` | The rule of Demiurge as a patch for gufo 0.42, and the script that compiles gufo as an engine inside Demiurge. |
-| `run_tests.sh` | All the tests that need no model and no card. |\n| `docs/` | The banner, the figures, and the recorded session of an agent with its log. |
+| `run_tests.sh` | All the tests that need no model and no card. |
+| `docs/` | The banner, the figures, and the recorded session of an agent with its log. |
 
 
 Not in this repository: the model, the personal memory and conversations of the panel, raw logs, and the sources of the reference engine.
@@ -500,4 +545,4 @@ Not in this repository: the model, the personal memory and conversations of the 
 
 Made by **Josué Iñaki Pico (Aero-by-AI)**. See `NOTICE`.
 
-The base of the products on the card is the engine of Project Maya (Peasant Smith), under its own license in `direct_query/src/maya/LICENSE`; what came from it, file by file, is in `direct_query/ORIGEM-MAYA.md`.
+The base of the first path on the card (`Fast*.h`, whole layers) is the engine of Project Maya (Peasant Smith), under its own license in `direct_query/src/maya/LICENSE`; what came from it, file by file, is in `direct_query/ORIGEM-MAYA.md`.

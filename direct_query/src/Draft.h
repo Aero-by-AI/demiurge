@@ -49,6 +49,8 @@ inline bool OpenDraft(const std::string& path, const Model& model, DraftModel& d
 	draft.tokenNorm = BindWeight(binder, p + "nextn.enorm.weight", c.hidden, 1, 1, { TYPE_F32 });
 	draft.hiddenNorm = BindWeight(binder, p + "nextn.hnorm.weight", GetWideDim(c), 1, 1, { TYPE_F32 });
 	WeightView both = BindWeight(binder, p + "nextn.eh_proj.weight", 2 * (uint64_t)c.hidden, c.hidden, 1, { TYPE_Q8_0, TYPE_BF16, TYPE_F16, TYPE_F32 });
+	// Only its own layer: the rest of the file, if any, belongs to the model.
+	CheckTensorLeftovers(binder, [&](const std::string& name) { return name.compare(0, p.size(), p) != 0; });
 	if (binder.failed)
 		return false;
 	draft.projectToken = draft.projectHidden = both;

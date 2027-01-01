@@ -1,4 +1,5 @@
 #pragma once
+#include "EnginePath.h"
 // A prompt already read, kept in files: the next prompt that starts the same way goes on from there.
 //
 // Every stretch of text is written once. A prompt that went on from another one keeps only what is new, and the rest as
@@ -181,7 +182,7 @@ inline uint64_t AddFileToKey(uint64_t key, const std::string& path)
 // `options`: whatever else changes the state, such as the edit of the weights.
 inline uint64_t MakeReadingKey(const Model& model, Storage storage, const std::string& guesserPath, const std::string& options)
 {
-	std::ifstream program("/proc/self/exe", std::ios::binary);
+	std::ifstream program(EnginePath(), std::ios::binary);
 	std::string code((std::istreambuf_iterator<char>(program)), std::istreambuf_iterator<char>());
 	uint64_t key = HashBytes(code.data(), code.size());
 	for (const MappedFile& shard : model.file.shards)

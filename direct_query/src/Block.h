@@ -10,6 +10,8 @@
 #include <sys/mman.h>
 #endif
 
+#include <omp.h>
+
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -18,6 +20,9 @@
 #include <string>
 #include <vector>
 
+#include "CardChoice.h"
+#include "CardLinear.h"
+#include "CardOutput.h"
 #include "ExpertCache.h"
 #include "ExpertStream.h"
 #ifdef DQ_SLICES
@@ -166,7 +171,7 @@ inline void RecordIds(BlockWork& work, const char* name, size_t token, const uin
 
 inline bool UsesDigits(const BlockWork& work, const WeightView& w)
 {
-	return work.storage == STORAGE_DECODE && w.type == TYPE_Q8_0;
+	return work.storage == STORAGE_DECODE && TakesDigits(w.type);
 }
 
 inline void PrepareInputs(FewInputs& in, bool digits)
@@ -472,12 +477,23 @@ inline void RunLinearBlock(RunState& run, BlockWork& work, const LayerWeights& l
 	std::copy(state.conv.begin(), state.conv.end(), line.begin());
 	float* projected = line.data() + (size_t)past * channels;
 	work.gate.resize((size_t)count * valueDim);
+	const CardLinear& card = GetCardLinear();
+	size_t place = &state - run.linear.data();
+	bool onCard = card.open && count == 1 && place < card.qkv.size();
 	work.products.clear();
-	AddProduct(work.products, layer.ssmQkv, 0, work.input, projected);
-	AddProduct(work.products, layer.ssmGate, 0, work.input, work.gate.data());
 	AddProduct(work.products, layer.ssmAlpha, 0, work.input, alpha.data());
 	AddProduct(work.products, layer.ssmBeta, 0, work.input, beta.data());
-	RunProducts(work.storage, work.products);
+	CardChoices& choices = GetCardChoices();
+	bool toCard = onCard && WantsCard(choices.linearIn);
+	double from = onCard ? GetCardTime() : 0;
+	if (!toCard || !RunCardLinear(work.storage, card.qkv[place], 0, layer.ssmQkv, projected, &layer.ssmGate, work.gate.data(), work.input, work.products))
+	{
+		AddProduct(work.products, layer.ssmQkv, 0, work.input, projected);
+		AddProduct(work.products, layer.ssmGate, 0, work.input, work.gate.data());
+		RunProducts(work.storage, work.products);
+	}
+	if (onCard)
+		TellCard(choices.linearIn, toCard, (GetCardTime() - from) * 1e3);
 
 	std::vector<float> qkv;
 	ShapeLinear(c, layer, line, count, qkv);
@@ -607,9 +623,20 @@ inline void RunLinearBlock(RunState& run, BlockWork& work, const LayerWeights& l
 	PrepareInputs(work.read, UsesDigits(work, layer.ssmOut));
 	work.block.resize((size_t)count * c.hidden);
 	work.products.clear();
-	AddProduct(work.products, layer.ssmOut, 0, work.read, work.block.data());
-	RunProducts(work.storage, work.products);
+	toCard = onCard && WantsCard(choices.linearOut);
+	from = onCard ? GetCardTime() : 0;
+	if (!toCard || !RunCardLinear(work.storage, card.out[place], 1, layer.ssmOut, work.block.data(), nullptr, nullptr, work.read, work.products))
+	{
+		AddProduct(work.products, layer.ssmOut, 0, work.read, work.block.data());
+		RunProducts(work.storage, work.products);
+	}
+	if (onCard)
+		TellCard(choices.linearOut, toCard, (GetCardTime() - from) * 1e3);
 }
+
+inline bool g_attentionTiles = true; // Off: one head at a time, for the tests.
+
+#include "AttentionTile.h"
 
 // RunAttention for every token. `run` gives the storage and the rope only. lastOnly: the tokens
 // before the last leave their keys and values and read nothing; their rows of work.block are not results.
@@ -683,6 +710,45 @@ inline void RunAttentionBlock(const RunState& run, BlockWork& work, const LayerW
 		}
 	float scoreScale = 1.0f / std::sqrt((float)dim);
 	std::fill(work.read.x.begin(), work.read.x.end(), 0.0f);
+	// Many tokens that see most of what is before them: 64 heads at a time.
+	uint32_t shared = c.heads / c.kvHeads; // Heads that read the same keys.
+	size_t reads = 0, crossed = 0;
+	bool tiled = g_attentionTiles && count - reader >= ATTENTION_FROM && state.past.empty() && !work.record;
+	for (int64_t t = reader; t < (int64_t)count && tiled; t++)
+	{
+		tiled = std::is_sorted(visible[t].begin(), visible[t].end());
+		reads += visible[t].size();
+		crossed += visible[t].empty() ? 0 : visible[t].back() + 1;
+	}
+	if (tiled && reads * 4 >= crossed)
+	{
+		std::vector<AttentionTile> tiles;
+		std::vector<uint32_t> groups; // Of keys, of each tile.
+		for (uint32_t g = 0; g < c.kvHeads; g++)
+			for (size_t at = 0; at < (size_t)(count - reader) * shared; at++)
+			{
+				if (at % TILE == 0)
+				{
+					tiles.emplace_back();
+					groups.push_back(g);
+				}
+				AttentionTile& tile = tiles.back();
+				size_t t = reader + at / shared, h = g * shared + at % shared;
+				tile.query[tile.count] = queries.data() + t * queryDim + h * 2 * dim;
+				tile.result[tile.count] = GetInput(work.read, (uint32_t)t) + h * dim;
+				tile.seen[tile.count++] = &visible[t];
+			}
+		#pragma omp parallel for schedule(dynamic, 1)
+		for (int64_t i = 0; i < (int64_t)tiles.size(); i++)
+		{
+			size_t offset = (size_t)groups[i] * dim;
+			ReadAttentionTile(tiles[i], state.keys.data() + offset, state.values.data() + offset, kvDim, dim, scoreScale);
+			for (uint32_t k = 0; k < tiles[i].count; k++)
+				for (uint32_t j = 0; j < dim; j++)
+					tiles[i].result[k][j] *= GetSigmoid(tiles[i].query[k][dim + j]);
+		}
+	}
+	else
 	#pragma omp parallel for schedule(static)
 	for (int64_t at = reader * c.heads; at < (int64_t)count * c.heads; at++)
 	{
@@ -823,7 +889,7 @@ inline void GuessCached(BlockWork& work, ExpertCache& cache, uint32_t layerIndex
 		}
 		std::sort(list.begin(), list.end());
 		list.erase(std::unique(list.begin(), list.end()), list.end());
-		if (list.size() * 8 * cache.ahead <= cache.entries.size())
+		if (list.size() * 8 * cache.ahead <= cache.open)
 			GuessExperts(cache, next, list, ahead);
 	}
 }
@@ -867,6 +933,8 @@ inline void RecordRoutes(BlockWork& work, uint32_t layerIndex, const std::vector
 		fwrite(top.data(), 1, top.size(), g_routeLog);
 	}
 }
+
+#include "ResidentExperts.h"
 
 inline void RunExpertsBlock(BlockWork& work, const LayerWeights& layer, uint32_t layerIndex)
 {
@@ -933,6 +1001,32 @@ inline void RunExpertsBlock(BlockWork& work, const LayerWeights& layer, uint32_t
 		users[chosen[slot]].push_back(slot);
 	}
 	EndPart(work, PART_ROUTER);
+    std::vector<float> parts, sharedParts((size_t)count*c.hidden);
+#ifndef DQ_SLICES
+    if (&layer==&work.model->layers[layerIndex] && work.storage==STORAGE_DECODE &&
+        UsesDigits(work,layer.expertGate) && RunResidentExperts(layer,layerIndex,used,chosen,work.input,parts))
+    {
+        SetInputs(work.sharedGated,count,c.sharedWidth);
+        std::vector<float> up((size_t)count*c.sharedWidth);
+        work.products.clear();
+        AddProduct(work.products,layer.sharedGate,0,work.input,work.sharedGated.x.data());
+        AddProduct(work.products,layer.sharedUp,0,work.input,up.data());
+        RunProducts(work.storage,work.products);
+        bool digits=UsesDigits(work,layer.sharedDown);
+        if(digits) ReserveDigits(work.sharedGated);
+        for(unsigned t=0;t<count;++t){
+            auto* x=GetInput(work.sharedGated,t);
+            for(unsigned j=0;j<c.sharedWidth;++j) x[j]=GetSilu(x[j])*up[(size_t)t*c.sharedWidth+j];
+            if(digits) QuantizeColumn(work.sharedGated,t);
+        }
+        work.products.clear();
+        AddProduct(work.products,layer.sharedDown,0,work.sharedGated,sharedParts.data());
+        RunProducts(work.storage,work.products);
+        EndPart(work,PART_EXPERTS);
+    }
+    else
+#endif
+    {
 	std::vector<uint32_t> needed;
 	for (uint32_t e = 0; e < c.experts; e++)
 		if (!users[e].empty())
@@ -946,7 +1040,7 @@ inline void RunExpertsBlock(BlockWork& work, const LayerWeights& layer, uint32_t
 	}
 	ExpertCache& cache = GetExpertCache();
 	// The guesser has experts of its own, that are not in the cache.
-	bool cached = !stream && &layer == &work.model->layers[layerIndex] && needed.size() * 4 <= cache.entries.size();
+	bool cached = !stream && &layer == &work.model->layers[layerIndex] && needed.size() * 4 <= cache.open;
 	std::vector<int32_t> places;
 	std::vector<uint32_t> left; // Of `needed`, still to multiply.
 	if (cached)
@@ -987,7 +1081,7 @@ inline void RunExpertsBlock(BlockWork& work, const LayerWeights& layer, uint32_t
 	SetInputs(work.gated, (uint32_t)slots, width);
 	SetInputs(work.sharedGated, count, sharedWidth);
 	std::vector<float> up(slots * width), sharedUp((size_t)count * sharedWidth);
-	std::vector<float> parts(slots * c.hidden), sharedParts((size_t)count * c.hidden);
+	parts.resize(slots*c.hidden);
 	bool digits = UsesDigits(work, layer.expertDown), sharedDigits = UsesDigits(work, layer.sharedDown);
 	if (digits)
 		ReserveDigits(work.gated);
@@ -1007,6 +1101,9 @@ inline void RunExpertsBlock(BlockWork& work, const LayerWeights& layer, uint32_t
 		work.products.push_back(std::move(product));
 	};
 	bool withShared = true; // The shared expert goes with the first group.
+	bool keep = stream && cache.keep && !cache.entries.empty() && !GetCardStore().open && &layer == &work.model->layers[layerIndex]; // `open`: set once, before the first block. The slots may grow while this runs.
+	if (keep)
+		cache.ticket++;
 	for (;;)
 	{
 		std::vector<StreamEntry*> taken;
@@ -1095,13 +1192,30 @@ inline void RunExpertsBlock(BlockWork& work, const LayerWeights& layer, uint32_t
 		if (withShared)
 			AddProduct(work.products, layer.sharedDown, 0, work.sharedGated, sharedParts.data());
 		RunProducts(work.storage, work.products);
+		if (keep)
+		{
+			std::vector<StreamedExpert> list(group.size());
+			for (size_t i = 0; i < group.size(); i++)
+			{
+				std::vector<uint32_t> tokens;
+				for (uint32_t slot : users[group[i]])
+					tokens.push_back(slot / used);
+				list[i].expert = group[i];
+				list[i].worth = GetBlockWorth(cache, tokens);
+				std::copy_n(taken[i]->data, 3, list[i].data);
+			}
+			KeepStreamed(cache, layerIndex, list);
+		}
 		if (stream)
 			ReleaseExperts(*work.stream, taken);
 		withShared = false;
 		EndPart(work, PART_EXPERTS);
 	}
+	if (keep && layerIndex + 1 == c.layers)
+		cache.tokens += count;
 	if (stream && layerIndex + 1 < c.layers)
 		GuessNextLayer(work, layerIndex + 1);
+    }
 
 	if (work.sockets)
 		PlugExperts(*work.sockets, layerIndex, work.position, count, used, chosen.data(), c.hidden, parts.data(), sharedParts.data());
@@ -1158,12 +1272,27 @@ inline void ScoreBlock(BlockWork& work, const MixerWeights& mixer, const std::ve
 	SetBlockInput(head, digits);
 	scores.resize(outputs.size());
 	head.products.clear();
+	CardChoice& choice = GetCardChoices().output;
+	bool timed = false, toCard = false; // The time is taken when the one product of this call is the output layer for one token.
+	double from = GetCardTime();
 	for (size_t i = 0; i < outputs.size(); i++)
 	{
 		scores[i].resize(head.count * outputs[i].rows);
+		if (digits && head.count <= 8 && HasCardOutput(outputs[i]))
+		{
+			timed = outputs.size() == 1 && head.count == 1;
+			toCard = WantsCard(choice);
+			uint32_t done = 0;
+			while (toCard && done < head.count && RunCardOutput(outputs[i], head.input, done, scores[i].data() + (size_t)done * outputs[i].rows))
+				done++;
+			if (toCard && done == head.count)
+				continue;
+		}
 		AddProduct(head.products, outputs[i], 0, head.input, scores[i].data());
 	}
 	RunProducts(head.storage, head.products);
+	if (timed)
+		TellCard(choice, toCard, (GetCardTime() - from) * 1e3);
 }
 
 // One layer for the tokens whose residual is in `work`.
@@ -1207,6 +1336,11 @@ inline bool RunLayerBlock(RunState& run, BlockWork& work, uint32_t i, const int3
 	return true;
 }
 
+// Threads of a block of READ_FROM tokens or more and of a smaller one. 0: as OpenMP has them. Many tokens fill the second thread
+// of each core with sums; for one token both wait for the memory and get in each other's way.
+constexpr uint32_t READ_FROM = 64;
+inline int g_readThreads = 0, g_writeThreads = 0;
+
 // Runs `count` tokens from the next position on. logits: [count - logitsFrom][vocab], in one
 // list. wide: [count][wide]. Both, and undo, may be null.
 inline bool RunBlock(RunState& run, BlockWork& work, const int32_t* tokens, uint32_t count, uint32_t logitsFrom, std::vector<float>* logits, std::vector<float>* wideOut, BlockUndo* undo, std::string& error)
@@ -1224,6 +1358,8 @@ inline bool RunBlock(RunState& run, BlockWork& work, const int32_t* tokens, uint
 			error = "token out of range";
 			return false;
 		}
+	if (int threads = count >= READ_FROM ? g_readThreads : g_writeThreads)
+		omp_set_num_threads(threads);
 	StartBlockWork(work, run, count);
 	run.touched = run.touched || ChangesWords(run.sockets, run.position, run.position + count);
 	uint32_t wide = GetWideDim(c);
