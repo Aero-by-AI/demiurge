@@ -42,7 +42,7 @@ Underneath is an inference engine in C++, written from zero for the Qwen4 35B, w
 > Qwen4 engine by Peasant Smith / Project Maya - https://github.com/mw00/project-maya
 > (for the parts in `direct_query/src/maya` and what `direct_query/ORIGEM-MAYA.md` lists)
 
-[Connect your agent](#connect-your-agent) · [At a glance](#at-a-glance) · [Circuits](#circuits-memory-in-the-weights) · [What it is for](#what-it-is-for) · [Beside gufo and llama.cpp](#beside-gufo-and-llamacpp) · [Four agents at once](#four-agents-at-once-with-gufo-inside) · [Against llama.cpp](#against-llamacpp) · [How to use](#how-to-use) · [What it does](#what-it-does) · [Numbers](#numbers) · [How it works](#how-it-works) · [The chat commands](#the-chat-commands) · [The tools](#the-tools) · [Where it stands](#where-it-stands) · [What was tried and did not pass](#what-was-tried-and-did-not-pass) · [Folders](#folders)
+[Connect your agent](#connect-your-agent) · [At a glance](#at-a-glance) · [Update by update](#update-by-update) · [Circuits](#circuits-memory-in-the-weights) · [What it is for](#what-it-is-for) · [Beside gufo and llama.cpp](#beside-gufo-and-llamacpp) · [Four agents at once](#four-agents-at-once-with-gufo-inside) · [Against llama.cpp](#against-llamacpp) · [How to use](#how-to-use) · [What it does](#what-it-does) · [Numbers](#numbers) · [How it works](#how-it-works) · [The chat commands](#the-chat-commands) · [The tools](#the-tools) · [Where it stands](#where-it-stands) · [What was tried and did not pass](#what-was-tried-and-did-not-pass) · [Folders](#folders)
 
 ## Connect your agent
 
@@ -100,6 +100,40 @@ The last three rows are of 01/01/2027: a text of 1,910 tokens for the reading, a
 Zero different values means KL 0 and 100% top-1 agreement on what was compared. It says the engine follows that reference; it says nothing about what `Q8_0` loses against the unquantised model. The 24 tokens are too few to reach the attention indexer (it starts at 2,052 positions), which was compared with the reference on small models only.
 
 The llama.cpp numbers need a scale. Flipping one last bit after layer 0 in Demiurge itself already changes the first word in 7.25% of the positions, with a mean KL of 0.026 (510 positions, windows of 512). Against llama.cpp it is 6.9% and 0.030. By the limits written before the run, the first word passes and the KL is inconclusive: a little above its limit of 0.026. Where the first word leads by more than 2, the two engines differ in 0.11% of the positions. This does not say which engine is closer to the original model: that needs the unquantised one.
+
+## Update by update
+
+<p align="center"><img src="docs/updates.svg" alt="The updates of Demiurge from December 28 to January 1, one row each, with the time or the speed before and after. Writing: only the needed columns are multiplied 10x, guess and check (mtp) 1.1 to 1.4x, several answers in one pass 1.6 and 2.2x, its own cache of experts, and a guess of the route 1.7x, the cache forgets sooner what is no longer used 1.8x, cache of 6 gb in the place of 3.4 1.1 to 1.2x, output matrix on the nvidia card 1.06x, linear layers on the nvidia card 1.1x, the cache gives memory back when another program needs it 1.2x, amd card for the output and linear layers, larger cache 2.2x, cache of 10 gb in the place of 6 1.5 and 1.6x, experts stored on the card 2.6x. Reading or coming back: the reading is kept on the ssd 85x, attention in blocks of 64 3x, it learns from use 9.7x, the question also takes its experts from the card 4.2x, compiled for its processor, one thread on each core 1.4x." width="100%"></p>
+
+What each change of the engine gave, measured when it was made, on the Qwen4 35B (`Q8_0`, or the 4-bit file where it says so). The rows are of different computers, lengths of answer and places of the weights, so **they do not multiply and the numbers of one row are not to be compared with those of another**: on the AMD desktop the weights were all in memory on December 28, and from the 29th most tests have the experts coming from the SSD.
+
+<details><summary>The same in a table, with the start and this version</summary>
+
+| Day | What changed | Where and how | Before | After | Gain |
+|---|---|---|---|---|---|
+| Dec 27 | The first words | AMD desktop, processor, one thread | | 3.2 to 3.7 s a token | |
+| Dec 28 | Only the needed columns are multiplied | AMD desktop, processor, weights in memory | 423 to 515 ms a word | 41 to 77 ms | 10x |
+| Dec 28 | Guess and check (MTP) | AMD desktop, processor, weights in memory | 41 to 77 ms a word | 34 to 61 ms | 1.1 to 1.4x |
+| Dec 28 | The reading is kept on the SSD | AMD desktop, the same 3,017 tokens asked again | 23.9 s | 0.28 s | 85x |
+| Dec 28 | Several answers in one pass | AMD desktop, processor, 2 and 4 answers together | 41.4 ms a word | 26.6 and 19.1 ms | 1.6 and 2.2x |
+| Dec 28 | Its own cache of experts, and a guess of the route | Intel notebook, processor, 300 tokens | 4.43 tok/s | 7.46 tok/s | 1.7x |
+| Dec 29 | The cache forgets sooner what is no longer used | AMD desktop, experts from the SSD, 1,066 tokens | 2.9 tok/s | 5.1 tok/s | 1.8x |
+| Dec 29 | Cache of 6 GB in the place of 3.4 | Intel notebook, with more memory for WSL | 7.14 tok/s | 8.16 to 8.41 tok/s | 1.1 to 1.2x |
+| Dec 30 | Output matrix on the NVIDIA card | Intel notebook, clock of the card locked | 8.43 to 8.50 tok/s | 9.00 tok/s | 1.06x |
+| Dec 30 | Attention in blocks of 64 | Intel notebook, 4-bit file, that step alone, 1,910 tokens | 10.2 s | 3.4 s | 3x |
+| Dec 30 | Linear layers on the NVIDIA card | Intel notebook, 4-bit file, three tasks | 12.0, 11.5, 10.1 tok/s | 13.4, 12.7, 11.2 tok/s | 1.1x |
+| Dec 31 | The cache gives memory back when another program needs it | Intel notebook, 4-bit file, during the squeeze | 6.95 tok/s | 8.59 tok/s | 1.2x |
+| Dec 31 | AMD card for the output and linear layers, larger cache | AMD desktop, one question, 16 tokens | 1.34 tok/s | 2.99 tok/s | 2.2x |
+| Dec 31 | Cache of 10 GB in the place of 6 | AMD desktop, two answers of 200 tokens | 3.87 and 2.09 tok/s | 5.65 and 3.31 tok/s | 1.5 and 1.6x |
+| Dec 31 | It learns from use | AMD desktop, a conversation of 1,691 tokens opened again | 22.2 s | 2.3 s | 9.7x |
+| Jan 1 | Experts stored on the card | AMD desktop, second answer of a conversation | 5.55 tok/s | 14.24 tok/s | 2.6x |
+| Jan 1 | The question also takes its experts from the card | AMD desktop, second question of a conversation | 6.04 s | 1.43 s | 4.2x |
+| Jan 1 | Compiled for its processor, one thread on each core | AMD desktop, 1,910 tokens | 13.4 s | 9.8 s | 1.4x |
+| Jan 1 | This version beside the one before it here, without a card | AMD desktop, the panel, first two answers after opening | 8.6 and 7.4 tok/s | 9.9 and 7.5 tok/s | 1.15x and none |
+
+</details>
+
+Some rows are small: the reading kept, the AMD card and what it learns were run once or twice. Two gains have a price: with the experts on the card the first answer got 10 to 14% slower, and a larger cache takes more memory. What gave nothing was left out: experts cached on the NVIDIA card (0.9x), guessed words while the experts come from the SSD (0.8x), more threads and readers on the notebook (1x).
 
 ## Circuits: memory in the weights
 
