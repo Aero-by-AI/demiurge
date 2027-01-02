@@ -582,5 +582,3 @@ Not in this repository: the model, the personal memory and conversations of the 
 ## Credits
 
 Made by **Josué Iñaki Pico (Aero-by-AI)**. See `NOTICE`.
-
-The first attempt on the graphics card started from the engine of [Project Maya](https://github.com/mw00/project-maya), by Peasant Smith. It is no longer part of this repository.
