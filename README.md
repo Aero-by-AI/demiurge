@@ -39,7 +39,7 @@ You can go in by hand too. Switch a piece off in the middle of a conversation, c
 
 Underneath is an inference engine in C++, written from zero for the Qwen4 35B, whose sums give **the same bits** as gufo's CPU reference code on the same file, when both are compiled in the same way ([what was compared](#at-a-glance)). It needs no graphics card, no llama.cpp and no gufo; if there is a card, it [uses it too](#with-a-graphics-card). And since it reads the model straight from the SSD, the computer you already have may be enough: it has run with 1 GB of memory.
 
-[Connect your agent](#connect-your-agent) · [At a glance](#at-a-glance) · [Update by update](#update-by-update) · [Circuits](#circuits-memory-in-the-weights) · [What it is for](#what-it-is-for) · [Beside gufo and llama.cpp](#beside-gufo-and-llamacpp) · [Four agents at once](#four-agents-at-once-with-gufo-inside) · [Against llama.cpp](#against-llamacpp) · [How to use](#how-to-use) · [What it does](#what-it-does) · [Numbers](#numbers) · [How it works](#how-it-works) · [The chat commands](#the-chat-commands) · [The tools](#the-tools) · [Where it stands](#where-it-stands) · [What was tried and did not pass](#what-was-tried-and-did-not-pass) · [Folders](#folders)
+[Connect your agent](#connect-your-agent) · [At a glance](#at-a-glance) · [Update by update](#update-by-update) · [Circuits](#circuits-memory-in-the-weights) · [What it is for](#what-it-is-for) · [Beside gufo and llama.cpp](#beside-gufo-and-llamacpp) · [Four agents at once](#four-agents-at-once-with-gufo-inside) · [Against llama.cpp](#against-llamacpp) · [The route as a ruler](#the-route-as-a-ruler) · [How to use](#how-to-use) · [What it does](#what-it-does) · [Numbers](#numbers) · [How it works](#how-it-works) · [The chat commands](#the-chat-commands) · [The tools](#the-tools) · [Where it stands](#where-it-stands) · [What was tried and did not pass](#what-was-tried-and-did-not-pass) · [Folders](#folders)
 
 ## Connect your agent
 
@@ -305,6 +305,32 @@ What this says and what it does not:
 - One notebook, one model, no graphics card, energy not measured.
 
 **The same model in 4 bits** (`UD-Q4_K_XL`, 36.6 GB), on the same notebook with the large matrices of the linear layers on its NVIDIA card, clock of the card locked, against llama.cpp: 15% less time in the conversation, 10.4% less in the code and 3% **more** in the long text. This file ran **only on that notebook**, never on the AMD machine, and how good its answers are was not measured.
+
+## The route as a ruler
+
+For every token, in each of its 40 layers, the Qwen4 picks 8 of 256 experts. That list of picks is the **route** of a text, and it can be compared between two runs of the same engine.
+
+So we gave each engine the same tokens twice. Once it read the text in a block, and once one token at a time. On paper the two are the same calculation. Then we counted in how many picks the 8 experts were the same.
+
+| Engine | The same 8 experts, in a block and one token at a time |
+|---|---|
+| Demiurge, processor | 48,000 of 48,000 (**100%**) |
+| llama.cpp b13304, processor | 37,010 of 48,000 (**77.1%**) |
+| gufo 0.42, graphics card, layers 0 to 38 | 32,591 of 46,800 (**69.6%**) |
+
+Three texts of 400 tokens, one written by each engine, on the Qwen4 in `Q8_0`, 01/01/2027. The three texts stay close to each other: 76.0% to 78.3% in llama.cpp, 68.7% to 70.2% in gufo. Reading the same text in a block twice, each of the three repeats its own route exactly.
+
+- **The change is small in each pick.** At least 7 of the 8 experts stay in 97.5% of the picks of llama.cpp and in 96.0% of those of gufo, and it does not grow along the text.
+- **It happens more in near ties,** when the 8th and the 9th expert have almost the same score. That fits with rounding, and does not prove it.
+- **What it is good for:** it shows that two runs parted, with the token and the layer, even when the word that comes out is still the same. Here the word after each text was the same both ways, in llama.cpp and in gufo, and the route of the last token had changed in 6 to 16 layers.
+
+What it does not say:
+
+- **Which engine is right, or writes better.** It compares an engine with itself. Nobody measured whether a changed route makes the text worse.
+- **Anything about Demiurge with a card, or gufo on the processor:** those were not run. So part of the distance between the rows may come from the hardware.
+- **Where it starts:** the linear memory, the attention and the streams were not recorded, and the change may be born there.
+
+The last layer of gufo is left out because, reading in a block, it skips the experts of that layer for the tokens that do not need them. With the ones it did calculate, it is 69.2%. `dq_predict --routes` records the route of Demiurge. The recorders of the other two engines and the program that compares are not in this repository.
 
 ## How to use
 
