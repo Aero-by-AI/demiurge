@@ -19,6 +19,7 @@ for f in {direct_query,answer_trace,synthetic_debugger,pulse_language}/tools/*.c
 	build $(basename $f .cpp) $f
 done
 build fake_plugin.so direct_query/tests/fake_plugin.cpp -shared -fPIC
+build test_block_alloc direct_query/tests/test_block.cpp -include direct_query/tests/fail_alloc.h
 # A tiny model seldom has the 19 different draws that a proof needs: these two run the 5 that their tests ask for.
 build pulse_run5 pulse_language/tools/pulse_run.cpp -DPULSE_LEAST_DRAWS=5; build test_engine pulse_language/tests/test_engine.cpp -DPULSE_LEAST_DRAWS=5; wait
 echo "compiled $(grep -c '^0 ' $O/built) of $(wc -l < $O/built)"; for f in $(grep -v '^0 ' $O/built | cut -d' ' -f2); do echo "-- $f"; grep -m2 error: $O/$(basename $f .cpp).build | cut -c1-220; done
@@ -35,6 +36,9 @@ for m in fused3 split_ties allq8 no_ple; do k=$T/$m.tokens.txt; f=$(file $m); ti
 		one tape.$m.$s $B/test_tape $f $k $s 24 5; one knock.$m.$s $B/test_knock $f $k $s 24; one frozen.$m.$s $B/test_frozen $f $k $s 24
 		one engine.$m.$s $B/test_engine $f $k $s; one live.$m.$s $B/test_live $f $k $s; one engine_rules.$m.$s $B/test_engine_rules $f $k $s $P/$m.circuit
 	done; done; wait
+# The question with its memory refused on purpose: room for some experts, for one, for none, and the memory that comes back after some or none. Refused and, in the last two, given again afterwards.
+little() { one "little_memory_${1// /_}" bash -c "set -o pipefail; env ALLOC_GOOD=$1 \"\$@\" | grep -E '$2'" _ $B/test_block_alloc $(file allq8) $T/allq8.tokens.txt decode; }
+for a in 20 3 0; do little $a "refused [1-9]"; done; for a in 20 0; do little "$a ALLOC_BAD=5" "asked [0-9]{3,}, refused 5$"; done; wait
 one attention $B/test_attention; control attention_error $B/test_attention 1; one card_choice $B/test_card_choice; control card_choice_error $B/test_card_choice 1
 one resources $B/test_resources; control resources_error $B/test_resources 1; one card_store $B/test_card_store 0; one card_store_fails $B/test_card_store 13
 for m in rules card part memory slow fail; do one homes_$m $B/test_homes $m; done; control homes_error $B/test_homes card 1
@@ -46,6 +50,7 @@ for t in calculator math_answer tokenizer; do one $t python3 demiurge_kit/tests/
 if [ -n "$KFILES" ]; then k=$KFILES/mixk; one k $B/test_k $KFILES/k.bin; one modes.mixk python3 direct_query/tests/test_modes.py $B/dq_chat $k.gguf $k.tokens.txt; one leftovers.mixk $B/test_leftovers $k.gguf
 	for s in float32 decode; do one block.mixk.$s $B/test_block $k.gguf $k.tokens.txt $s; done; one mark.mixk env VOCAB=$(words $k.tokens.txt) python3 direct_query/tests/test_mark.py $B/dq_chat $k.gguf $P/mark.mixk; fi
 if [ "${CARD:-0}" = 1 ]; then wait; one card_output $B/test_card_output; wait; one card_linear $B/test_card_linear bits; wait; control card_linear_error $B/test_card_linear bits bad; wait; one card_homes $B/test_homes card 0 1500 real; wait
+	if [ "$CARD_BACKEND" = hip ]; then one card_rows env DEMI_ROWS_OLD=0 $B/test_card_rows; wait; one card_rows_old env DEMI_ROWS_OLD=1 $B/test_card_rows; wait; control card_rows_error env DEMI_ROWS_OLD=0 $B/test_card_rows bad; wait; fi
 	one card_modes python3 direct_query/tests/test_modes.py $B/dq_chat $(file allq8) $T/allq8.tokens.txt card; wait; fi
 one proof $B/test_proof demiurge_kit/circuits/*.circuit $(ls $C/*.circuit 2>/dev/null)
 for t in add fire inject plugs route; do one chat_$t python3 direct_query/tests/test_chat_$t.py $B/dq_chat $T; done

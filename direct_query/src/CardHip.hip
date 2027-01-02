@@ -3,6 +3,7 @@
 #include <hip/hip_runtime.h>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 
 // Same term order as the strict Q8_0 CPU product. Every result is final;
@@ -189,6 +190,88 @@ __global__ void ResidentRows(const CardAddress* matrices, const unsigned char* d
     out[size_t(m)*rows+row]=float(sum);
 }
 
+// The same products with whole blocks for each lane (as WaveRows): a lane multiplies the 32 codes of a block by itself and
+// the partial sums meet once, at the end, instead of after every 4 blocks. Rows shorter than a wave share it: `lanes` (the
+// power of two that holds the blocks, at most 32) is the lanes of one row.
+// Same result as ResidentRows: the parallel sum when it cannot round two ways, the ordered sum otherwise. The magnitude
+// counts every product, also those that cancel inside a block. The bound has to cover the distance to the ordered sum of
+// 32 * blocks items, not only the additions made here: it is the factor of CheckSum on the processor (terms * 2^-52).
+__global__ void ResidentRowsWide(const CardAddress* matrices, const unsigned char* digits,
+                                 const double* scales, float* out, unsigned rows,
+                                 unsigned blocks, unsigned fanout, unsigned lanes)
+{
+    const unsigned m = blockIdx.y, wave = blockIdx.x * 4 + threadIdx.x / 32, lane = threadIdx.x % 32;
+    const unsigned row = wave * (32 / lanes) + lane / lanes, sub = lane % lanes;
+    const bool live = row < rows;
+    const unsigned char* base = nullptr;
+    double sum = 0, magnitude = 0;
+    if (live) {
+        base = reinterpret_cast<const unsigned char*>(matrices[m]) + size_t(row) * blocks * 34;
+        digits += size_t(m / fanout) * blocks * 32;
+        scales += size_t(m / fanout) * blocks;
+        for (unsigned b = sub; b < blocks; b += lanes) {
+            const unsigned char* w = base + size_t(b) * 34;
+            int dot = 0, absolute = 0;
+            for (unsigned k = 0; k < 32; k += 4) {
+                unsigned q, x;
+                __builtin_memcpy(&q, w + 2 + k, 4);
+                __builtin_memcpy(&x, digits + size_t(b) * 32 + k, 4);
+                for (unsigned j = 0; j < 4; ++j) {
+                    int term = (int(x & 255) - 127) * int(static_cast<signed char>(q & 255));
+                    dot += term; absolute += abs(term);
+                    x >>= 8; q >>= 8;
+                }
+            }
+            const double scale = scales[b] * __half2float(*reinterpret_cast<const __half*>(w));
+            sum = fma(scale, double(dot), sum);
+            magnitude += fabs(scale) * double(absolute);
+        }
+    }
+    for (unsigned s = lanes / 2; s; s /= 2) {
+        sum += __shfl_down(sum, s, lanes);
+        magnitude += __shfl_down(magnitude, s, lanes);
+    }
+    // The ordered sum, when a row of this wave needs it. Every lane of the row makes its products, which can be done side
+    // by side, and the additions stay in the order of RunStrictDigits: block by block, item by item. The whole wave walks
+    // together, so the exchanges between lanes are defined; only the rows that asked take the result.
+    const double error = magnitude * (double(blocks) * 0x1p-47);
+    const float lo = float(sum - error), hi = float(sum + error);
+    const int need = live && (!isfinite(sum) || !isfinite(error) || __float_as_uint(lo) != __float_as_uint(hi));
+    const int mine = __shfl(need, int(lane - sub), 32);
+    int any = mine;
+    for (unsigned s = 16; s; s /= 2) any |= __shfl_xor(any, int(s), 32);
+    if (any) {
+        double ordered = 0;
+        for (unsigned b = 0; b < blocks; ++b) {
+            const unsigned char* w = live ? base + size_t(b) * 34 : nullptr;
+            const double scale = live ? scales[b] * __half2float(*reinterpret_cast<const __half*>(w)) : 0.0;
+            for (unsigned j = sub; j < 32; j += lanes) {
+                const double term = live ? scale * ((int(digits[size_t(b) * 32 + j]) - 127) * int(static_cast<signed char>(w[2 + j]))) : 0.0;
+                for (unsigned i = 0; i < lanes; ++i)
+                    ordered += __shfl(term, int(lane - sub + i), 32);
+            }
+        }
+        if (mine) sum = ordered;
+    }
+    if (live && !sub) out[size_t(m) * rows + row] = float(sum);
+}
+
+// DEMI_ROWS_OLD=1: the kernel of before (ResidentRows), to compare and to go back.
+static const bool g_rowsOld = []() { const char* v = getenv("DEMI_ROWS_OLD"); return v && !strcmp(v, "1"); }();
+
+static void LaunchRows(const CardAddress* matrices, const unsigned char* digits, const double* scales, float* out,
+                       unsigned rows, unsigned blocks, unsigned fanout, unsigned n)
+{
+    if (g_rowsOld) {
+        hipLaunchKernelGGL(ResidentRows, dim3(1 + (rows - 1) / 4, n), dim3(128), 0, 0, matrices, digits, scales, out, rows, blocks, fanout);
+        return;
+    }
+    unsigned lanes = 1;
+    while (lanes < blocks && lanes < 32) lanes *= 2;
+    const unsigned waves = 1 + (rows - 1) / (32 / lanes); // Written so that no count of rows overflows.
+    hipLaunchKernelGGL(ResidentRowsWide, dim3(1 + (waves - 1) / 4, n), dim3(128), 0, 0, matrices, digits, scales, out, rows, blocks, fanout, lanes);
+}
+
 // Optional extension to the V1 module. One synchronous call owns its scratch
 // until all device accesses have completed, including on a failed copy.
 extern "C" int DemiResidentRowsV1(const CardAddress* matrices, unsigned n, unsigned rows,
@@ -217,8 +300,7 @@ extern "C" int DemiResidentRowsV1(const CardAddress* matrices, unsigned n, unsig
     if(rc==hipSuccess) rc=hipMemcpy(d,digits,input,hipMemcpyHostToDevice);
     if(rc==hipSuccess) rc=hipMemcpy(s,scales,scaleBytes,hipMemcpyHostToDevice);
     if(rc==hipSuccess) {
-        hipLaunchKernelGGL(ResidentRows,dim3((rows+3)/4,n),dim3(128),0,0,
-                           reinterpret_cast<const CardAddress*>(scratch),d,s,y,rows,cols/32,fanout);
+        LaunchRows(reinterpret_cast<const CardAddress*>(scratch),d,s,y,rows,cols/32,fanout,n);
         rc=hipGetLastError();
     }
     if(rc==hipSuccess) rc=hipMemcpy(out,y,output,hipMemcpyDeviceToHost);

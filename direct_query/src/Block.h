@@ -836,7 +836,8 @@ inline void GuessNextLayer(BlockWork& work, uint32_t next)
 {
 	const ModelConfig& c = *work.config;
 	const LayerWeights& layer = work.model->layers[next];
-	OpenLayer(*work.stream, work.model->file, next, layer.expertGate, layer.expertUp, layer.expertDown);
+	if (!OpenLayer(*work.stream, work.model->file, next, layer.expertGate, layer.expertUp, layer.expertDown))
+		return; // No memory to read ahead. RunExpertsBlock asks again when it gets there.
 	std::vector<float> scores((size_t)work.count * c.experts);
 	work.products.clear();
 	AddProduct(work.products, layer.router, 0, work.input, scores.data(), true);
@@ -1032,12 +1033,10 @@ inline void RunExpertsBlock(BlockWork& work, const LayerWeights& layer, uint32_t
 		if (!users[e].empty())
 			needed.push_back(e);
 	bool stream = work.stream && count >= g_streamFrom;
+	if (stream && work.stream->layer != layerIndex) // False: no memory for its buffers, and the layer is read as a small block is.
+		stream = OpenLayer(*work.stream, work.model->file, layerIndex, layer.expertGate, layer.expertUp, layer.expertDown);
 	if (stream)
-	{
-		if (work.stream->layer != layerIndex)
-			OpenLayer(*work.stream, work.model->file, layerIndex, layer.expertGate, layer.expertUp, layer.expertDown);
 		SetRoute(*work.stream, needed, c.experts);
-	}
 	ExpertCache& cache = GetExpertCache();
 	// The guesser has experts of its own, that are not in the cache.
 	bool cached = !stream && &layer == &work.model->layers[layerIndex] && needed.size() * 4 <= cache.open;

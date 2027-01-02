@@ -7,6 +7,9 @@
 // layer before still works. SetRoute then drops the ones nobody asked for and adds the missing
 // ones. A wrong guess costs disk, never the result.
 //
+// With little memory the stream works with fewer buffers, one expert at the least. With none OpenLayer says so, and the
+// layer is read the other way (RunExpertsBlock).
+//
 // g_streamTake: another place that may have a piece, asked before the disk (ExpertPlan.h: the card).
 // Empty, every piece comes from the disk, as before.
 
@@ -15,6 +18,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <deque>
@@ -26,7 +30,7 @@
 #include "Split.h"
 
 inline uint32_t g_streamFrom = 64;      // Tokens in a block that make it read this way.
-inline uint32_t g_streamSlots = 96;     // Experts in memory at a time.
+inline uint32_t g_streamSlots = 96;     // Experts in memory at a time, at most.
 constexpr uint32_t STREAM_GROUP = 8;    // Experts multiplied together, at most.
 inline uint32_t g_streamReaders = 16;   // Reads waiting for the disk at a time. More than 16 slow this SSD down.
 constexpr uint64_t DISK_PAGE = 4096;
@@ -59,6 +63,7 @@ struct ExpertStream
 	uint32_t layer = UINT32_MAX;     // Of the entries.
 	uint64_t guessed = 0, right = 0; // Experts read ahead of the router, and the ones it asked for.
 	bool stop = false;
+	bool told = false;               // That the memory was little.
 	std::mutex lock;
 	std::condition_variable room, ready;
 	std::vector<std::thread> readers;
@@ -173,11 +178,49 @@ inline void CloseStream(ExpertStream& s)
 	for (uint8_t* buffer : s.buffers)
 		free(buffer);
 	s.buffers.clear();
+	s.free.clear();
+	s.entries.clear();
+	s.bufferBytes = 0;
+	s.layer = UINT32_MAX; // Opened again, it starts from nothing.
 	s.stop = false;
 }
 
-// Points the stream at a layer. The one before has nothing left to read.
-inline void OpenLayer(ExpertStream& s, const GgufFile& file, uint32_t layer, const WeightView& gate, const WeightView& up, const WeightView& down)
+// Under the lock, with no entry left: room for g_streamSlots experts of `bytes` a piece, or for as many as the memory gives.
+// What there is stays while it is large enough, and only what lacks is asked for: with little memory every layer asks again.
+// A slot is handed out only with its three buffers. False: not even one.
+inline bool MakeStreamRoom(ExpertStream& s, uint64_t bytes)
+{
+	if (bytes > s.bufferBytes)
+	{
+		for (uint8_t* buffer : s.buffers)
+			free(buffer);
+		s.buffers.clear();
+		s.free.clear();
+		s.bufferBytes = bytes;
+	}
+	while (s.buffers.size() < (size_t)g_streamSlots * 3)
+	{
+		uint8_t* three[3] = {};
+		bool good = true;
+		for (uint8_t*& buffer : three)
+			good = good && (buffer = (uint8_t*)aligned_alloc(DISK_PAGE, s.bufferBytes));
+		if (!good)
+		{
+			for (uint8_t* buffer : three)
+				free(buffer);
+			break;
+		}
+		s.free.push_back((int32_t)(s.buffers.size() / 3));
+		s.buffers.insert(s.buffers.end(), three, three + 3);
+	}
+	if (s.free.size() < g_streamSlots && !s.told)
+		fprintf(stderr, "little memory: the question is read with room for %zu experts at a time, not %u\n", s.free.size(), g_streamSlots);
+	s.told = s.told || s.free.size() < g_streamSlots;
+	return !s.buffers.empty();
+}
+
+// Points the stream at a layer. The one before has nothing left to read. False: no memory for the buffers, and the stream is at no layer.
+inline bool OpenLayer(ExpertStream& s, const GgufFile& file, uint32_t layer, const WeightView& gate, const WeightView& up, const WeightView& down)
 {
 	std::unique_lock<std::mutex> hold(s.lock);
 	s.ready.wait(hold, [&] { return s.busy == 0; });
@@ -197,29 +240,22 @@ inline void OpenLayer(ExpertStream& s, const GgufFile& file, uint32_t layer, con
 		most = std::max(most, s.views[v]->rows * s.views[v]->rowBytes);
 	}
 	most = (most / DISK_PAGE + 2) * DISK_PAGE;
-	if (most > s.bufferBytes)
+	if ((most > s.bufferBytes || s.buffers.size() < (size_t)g_streamSlots * 3) && !MakeStreamRoom(s, most))
 	{
-		s.buffers.resize((size_t)g_streamSlots * 3);
-		for (uint8_t*& buffer : s.buffers)
-		{
-			free(buffer);
-			buffer = (uint8_t*)aligned_alloc(DISK_PAGE, most);
-		}
-		s.bufferBytes = most;
-		s.free.clear();
-		for (uint32_t i = 0; i < g_streamSlots; i++)
-			s.free.push_back((int32_t)i);
+		s.layer = UINT32_MAX;
+		return false;
 	}
 	if (s.readers.empty())
 		for (uint32_t i = 0; i < g_streamReaders; i++)
 			s.readers.emplace_back([&s] { RunReader(s); });
+	return true;
 }
 
 // Experts the open layer will probably need, the surest first. Never more than the buffers hold,
 // and read in the order of the file.
 inline void GuessExperts(ExpertStream& s, std::vector<uint32_t> experts)
 {
-	experts.resize(std::min<size_t>(experts.size(), g_streamSlots));
+	experts.resize(std::min<size_t>(experts.size(), s.buffers.size() / 3));
 	std::sort(experts.begin(), experts.end());
 	{
 		std::lock_guard<std::mutex> hold(s.lock);

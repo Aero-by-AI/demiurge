@@ -100,7 +100,7 @@ The llama.cpp numbers need a scale. Flipping one last bit after layer 0 in Demiu
 
 ## Update by update
 
-<p align="center"><img src="docs/updates.svg" alt="The updates of Demiurge from December 28 to January 1, one row each, with the time or the speed before and after. Writing: only the needed columns are multiplied 10x, guess and check (mtp) 1.1 to 1.4x, several answers in one pass 1.6 and 2.2x, its own cache of experts, and a guess of the route 1.7x, the cache forgets sooner what is no longer used 1.8x, cache of 6 gb in the place of 3.4 1.1 to 1.2x, output matrix on the nvidia card 1.06x, linear layers on the nvidia card 1.1x, the cache gives memory back when another program needs it 1.2x, amd card for the output and linear layers, larger cache 2.2x, cache of 10 gb in the place of 6 1.5 and 1.6x, experts stored on the card 2.6x. Reading or coming back: the reading is kept on the ssd 85x, attention in blocks of 64 3x, it learns from use 9.7x, the question also takes its experts from the card 4.2x, compiled for its processor, one thread on each core 1.4x." width="100%"></p>
+<p align="center"><img src="docs/updates.svg" alt="The updates of Demiurge from December 28 to January 2, one row each, with the time or the speed before and after. Writing: only the needed columns are multiplied 10x, guess and check (mtp) 1.1 to 1.4x, several answers in one pass 1.6 and 2.2x, its own cache of experts, and a guess of the route 1.7x, the cache forgets sooner what is no longer used 1.8x, cache of 6 gb in the place of 3.4 1.1 to 1.2x, output matrix on the nvidia card 1.06x, linear layers on the nvidia card 1.1x, the cache gives memory back when another program needs it 1.2x, amd card for the output and linear layers, larger cache 2.2x, cache of 10 gb in the place of 6 1.5 and 1.6x, experts stored on the card 2.6x, a new product for the experts on the card 1.3x. Reading or coming back: the reading is kept on the ssd 85x, attention in blocks of 64 3x, it learns from use 9.7x, the question also takes its experts from the card 4.2x, compiled for its processor, one thread on each core 1.4x." width="100%"></p>
 
 What each change of the engine gave, measured when it was made, on the Qwen4 35B (`Q8_0`, or the 4-bit file where it says so). The rows are of different computers, lengths of answer and places of the weights, so **they do not multiply and the numbers of one row are not to be compared with those of another**: on the AMD desktop the weights were all in memory on December 28, and from the 29th most tests have the experts coming from the SSD.
 
@@ -127,6 +127,7 @@ What each change of the engine gave, measured when it was made, on the Qwen4 35B
 | Jan 1 | The question also takes its experts from the card | AMD desktop, second question of a conversation | 6.04 s | 1.43 s | 4.2x |
 | Jan 1 | Compiled for its processor, one thread on each core | AMD desktop, 1,910 tokens | 13.4 s | 9.8 s | 1.4x |
 | Jan 1 | This version beside the one before it here, without a card | AMD desktop, the panel, first two answers after opening | 8.6 and 7.4 tok/s | 9.9 and 7.5 tok/s | 1.15x and none |
+| Jan 2 | A new product for the experts on the card | AMD desktop, five tasks, 820 tokens, experts on the card | 15.1 tok/s | 19.1 and 19.8 tok/s | 1.3x |
 
 </details>
 
@@ -377,7 +378,7 @@ sh start-card.sh                       # http://127.0.0.1:8210
 | The cache of experts grows with the free memory and gives it back | `RESOURCES`, `CACHE_GB` (the most), `RESERVE_GB` (what stays free) |
 | The experts are multiplied on the card too. **Off at first**, AMD and `Q8_0` only; the page has the choice | `CARD_EXPERTS=1` |
 
-It starts off because, where we measured it again, it did not write faster and it read a long question much slower. Over the same five tasks, opened twice each way, with the same tokens: 15.9 and 18.4 tokens per second with the experts on the processor, 15.1 and 15.3 with them on the card; the first token of a question of 1,910 tokens took 10.5 s on the processor and 40 s on the card. The card only won or tied in the first answer, with the memory still cold. On AMD only the Radeon 8060S (`gfx1151`) was run; on NVIDIA, one notebook, with the engine from before this version.
+It starts off because it did not win every time, and it read a long question slower. The same five tasks in a row, on January 2, with the same 820 tokens: the card, opened twice, wrote 20.4, 20.2, 17.6, 20.2 and 20.1 tokens per second and then 19.9, 19.8, 15.4, 20.5 and 19.4; the processor, opened once, 9.3, 13.5, 16.9, 22.6 and 22.2 (another program was using part of it during the first one). The first token of a question of 1,910 tokens took 17.6 and 20.9 s on the card and 10.5 s on the processor. The version before this one, with the experts on the card, wrote 15.1 tokens per second over the five tasks, took 40 s for that first token and gave the same tokens; `DEMI_ROWS_OLD=1` brings its product back. On AMD only the Radeon 8060S (`gfx1151`) was run; on NVIDIA, one notebook, with the engine from before this version.
 
 ### 2. The engine alone
 
@@ -424,7 +425,7 @@ They run on models of a few megabytes with drawn weights, so they need neither t
 bash run_tests.sh
 ```
 
-In our last run 151 of 153 passed. The two that fail, `chat_inject` and `whole_way`, fail in the same way in the version before this one: with numpy 1.26 the drawn models come out different from the ones those two tests were written on.
+In our last run 156 of 158 passed. The two that fail, `chat_inject` and `whole_way`, fail in the same way in the version before this one: with numpy 1.26 the drawn models come out different from the ones those two tests were written on.
 
 By hand: `python3 direct_query/tools/make_tiny.py FOLDER` makes the models, and the first lines of each test say what to give it. Four programs are left out because they need more than this repository has: `test_bind`, `test_ops`, `test_step` and `dq_inspect` compare with gufo, so they want the sources of [gufo](https://github.com/gufo-org/gufo) 0.42 in `direct_query/gufo_ref` (then `direct_query/tools/build_linux.sh`).
 
@@ -599,7 +600,7 @@ Each is one program in `direct_query/tools` or `answer_trace/tools`, and prints 
 - **Linux only today.** The port to Windows is written (`demiurge_kit/port`) and was never compiled. What the engine learns and the card are for Linux only.
 - **A conversation with two memories, or woken with the end of the last one, is not learned:** it is read again when the panel opens.
 - **The OpenAI-style server is only the one of the [four agents](#four-agents-at-once-with-gufo-inside)**, with gufo inside. The engine that runs from the disk has the panel, the orders on stdin and the tools.
-- **Leave it some free memory.** While it reads a question it does not check that the memory for the experts was really given: if the computer runs out, the engine closes. A correction exists and was not tried on the real model yet.
+- **Leave it some free memory.** When the memory for the experts of a question is refused, the engine reads with fewer of them at a time, or the slow way, and says so. Other requests for memory can still close it. Linux seldom refuses: it usually closes a program when the memory ends, and nothing here prevents that. It was tried on a tiny model with the memory refused on purpose, and not with the real one short of memory.
 - **The memory is a trial.** The memory we tested in the panel remembers in part, and no final one was approved.
 - **Not proved:** that a circuit of weights corrects a wrong answer; the origin of an answer in the words of the question (the trace finds the pieces of the last word).
 - **Speed against the card:** where the whole model fits on the card, gufo and llama.cpp are faster in everything we timed ([the numbers](#against-llamacpp)).
