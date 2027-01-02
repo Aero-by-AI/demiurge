@@ -220,7 +220,7 @@ Demiurge has four roles: **debug** the engine and the model it is attached to, *
 | **Debug, with a tape** | `synthetic_debugger/` (`dq_debug`): records the state of every word in every layer, goes back to any word, changes a memory, a head, an expert or a state there, writes on, stops when the chosen word changes, and shows where the two paths part. | Passed on the small models (0 bits different, 18 of 18 planted errors seen). Not run on the Qwen4 yet. |
 | **Speed up gufo** | `gufo/patch_engine.py`: the guess-and-check rule of Demiurge inside gufo 0.42, on the graphics card, turned on by `GUFO_DEMIURGE=1`. | Real Qwen4, 24 questions: the same answer in 24 of 24, +3.8% words per second (2.1% to 5.4%). |
 | **Hold gufo inside** | `agents/` and `direct_query/plugins`: up to four agents in gufo 0.42, on the card, with Demiurge acting between two passes. | Runs on the real Qwen4. See [Four agents at once](#four-agents-at-once-with-gufo-inside). |
-| **Attached to the running process** | The attach to a gufo or llama.cpp server that is already running, reading and editing its weights in memory, is done today by [live-weights](https://github.com/Aero-by-AI/live-weights). With llama.cpp the cycle original -> edit -> restore closed on the processor with a small model. | Demiurge does not attach by itself yet: that link is the next step. |
+| **Attached to the running process** | The attach to a gufo or llama.cpp server that is already running, reading and editing its weights in memory, is done today by [live-weights](https://github.com/Aero-by-AI/live-weights). With llama.cpp its weight editor ran with Qwen3-4B on the graphics card, and with a tiny model on the processor. | Demiurge does not attach by itself yet: that link is the next step. |
 
 ## Four agents at once, with gufo inside
 
@@ -329,7 +329,7 @@ Open the page and give the path of the `.gguf`: it is asked the first time. Then
 - **Memory.** Sleep turns the conversation held into a memory file in `demiurge_kit/memory`; wake fires it once on an empty engine, and it leaves. With one memory in, the buttons of the others say **Add**: a second one comes in and the conversation goes on (`/add NAME`). **No memory** takes them all out and starts again.
 - **Stop** cuts the answer after the word being made.
 
-Settings by environment: `CONTEXT=65536` (tokens of the conversation; 32,768 if not set), `BIND=0.0.0.0 HOSTS="name"` to serve other computers, `ENGINE=/path/demiurge` to choose the engine yourself, `TAIL=0` to wake with the circuit alone, `MOST_MEMORIES=3` to try more memories in one conversation. `sh start.sh 8300` changes the port.
+Settings by environment: `CONTEXT=65536` (tokens of the conversation; 32,768 if not set), `BIND=0.0.0.0 HOSTS="name"` to serve other computers, `ENGINE=/path/demiurge` to choose the engine yourself, `TAIL=0` to wake with the circuit alone, `MOST_MEMORIES=3` to try more memories in one conversation. `sh start.sh 8300` changes the port. `CACHE_GB` is the memory for the experts: 2.2 if not set, and more is faster if the computer has it. `THREADS` is the number of threads (one for each strong core if not set, 16 at most), `WARM=0` opens without reading the conversation kept from last time, and `LEARN_GB=2` and `LEARN_FREE_GB=3` are the most that the learned files take and what stays free on the disk.
 
 There are engines already compiled in `demiurge_kit/engine` (Linux, x86-64), made on Ubuntu 24.04. To try them without compiling: `chmod +x demiurge_kit/engine/*/demiurge`, with `libgomp` installed (`apt install libgomp1`). They need a C library of 2.38 or later (Ubuntu 24.04, Fedora 39, Debian 13); in an older system run `build.sh`, which also puts the C library beside each engine. They were not made for a graphics card: for that, see below. Their last bits can differ from those of an engine you compile ([why](#at-a-glance)).
 
@@ -494,6 +494,21 @@ Qwen4 35B in Q8_0, on the processor and the SSD of a Ryzen AI Max (16 threads), 
 
 ## The chat commands
 
+### In the panel
+
+Typed in the place of a message. The model is not told.
+
+| Command | What it does |
+|---|---|
+| `/plug head LAYER NUMBER STRENGTH`, `/plug expert LAYER NUMBER STRENGTH`, `/plug shared LAYER STRENGTH` | Changes the strength of a piece from the next word on. 0 switches it off and 1 takes the change away. `/plug` says what is changed and `/plug off` takes all of it out. |
+| `/inject NAME`, `/remove NAME` | Puts a circuit of `demiurge_kit/circuits` in, and takes it out. `/inject` alone lists them, and `/remove` alone takes them all out. |
+| `/record NAME TEXT` | A text becomes a memory. |
+| `/remember NAME`, `/add NAME`, `/forget` | A new conversation that starts with a memory; one more in the conversation that is open; a new conversation with none. |
+| `/stamp NAME` | Writes in a circuit or a memory that it is good for the model that is open. |
+| `/learned`, `/learned forget` | What was learned from use with this model; erase it. |
+
+### In the engine
+
 `pulse_language/chat/dq_chat.cpp` is the engine that `build.sh` compiles. It keeps the model open: one command per line on stdin, one JSON object per line on stdout. The first lines of the file have every option.
 
 | Command | What it does |
@@ -506,7 +521,8 @@ Qwen4 35B in Q8_0, on the processor and the SSD of a Ryzen AI Max (16 threads), 
 | `add` | Fire another one beside the conversation that is held: its positions come after it, and the conversation goes on. |
 | `ssm keep`, `ssm put` | Keep a copy of the linear memories, and put it in the place of the ones of now. |
 | `sleep`, `wake` | A route that makes the model say again all it holds. |
-| `probe`, `probes`, `aside` | Questions about what is held, to solve and to check a memory. |
+| `probe`, `probes`, `aside`, `between` | Questions about what is held, to solve and to check a memory, and the system turn that will always come after it. |
+| `route` | How many of the tokens held have what `sleep` needs. |
 | `measure`, `nudge` | How far all that is in (changes, plugs, circuits without rules) moves the scores, beside the move of one last bit. |
 | `stamp FILE` | Write in a circuit or a memory that it is good for the model that is open. `model=any` after `pulse`, `inject`, `fire` or `add` takes it once without that. |
 | `learned`, `learned forget` | What was learned with this model; erase it. |
@@ -526,7 +542,9 @@ Each is one program in `direct_query/tools` or `answer_trace/tools`, and prints 
 | `dq_trace`, `dq_knock`, `dq_serve` | Which pieces chose the word; the test that takes them out; the same, kept open (it has an MCP server in `answer_trace/mcp`). |
 | `dq_memory`, `dq_forget` | How long each head holds each word; how soon a memory forgets where it started. |
 | `dq_heads`, `dq_heads_answer` | Which attention heads carry the old part of a conversation. |
-| `dq_wake`, `dq_seed`, `dq_recall`, `dq_lean` | The memory experiments: wake thread, memory written into the state, recall, leaning the weights. |
+| `dq_wake`, `dq_seed`, `dq_recall`, `dq_lean`, `dq_lean_sweep` | The memory experiments: wake thread, memory written into the state, recall, leaning the weights, and how far, where and in which piece they can lean. |
+| `dq_chunks` | Does reading the memory of a long text in chunks give the same next words? |
+| `pulse_run` (in `pulse_language/tools`) | Runs the proofs written in a compiled Pulse Core circuit. `/inject` does not run them. |
 | `dq_spread` | How far the smallest change spreads (the propagation coefficient that goes beside every KL). |
 | `dq_time`, `dq_disk`, `dq_block` | Where the time of a token goes; what the SSD gives; the cost and the proof of a block. |
 | `dq_split` | Cuts the experts in base and rest. The files only work with the model they were cut from. |
@@ -536,6 +554,7 @@ Each is one program in `direct_query/tools` or `answer_trace/tools`, and prints 
 - **Runs on the real Qwen4:** the engine (AMD desktop and Intel notebook), guess and check, the kept reading, branches, sockets, the trace of the last word, the trace in blocks, its MCP server, Pulse circuits in and out, the wake thread, the fire-once memory in a small trial, two memories in one conversation, the plain calculations, what it learns from use, the experts multiplied on an AMD card, the panel on AMD and on Intel.
 - **Only on small models so far:** base and rest (`Split.h`), the debugger with a tape (`synthetic_debugger/`).
 - **One family of models:** Qwen4 35B A3B, in Q8_0 on both machines and in 4 bits (`UD-Q4_K_XL`) only on the notebook, with the engine from before this version. Other files are refused unless you pass `--any-shape`, which exists for the tiny test models.
+- **Not all of today's Pulse Core:** the language went ahead of this engine. A memory circuit with `Write`, and a proof that names the right word (the `target` line), are refused. `pulse_run` makes the draws that the file asks for and does not know the minimum of 19 that Pulse Core now has.
 - **Linux only today.** The port to Windows is written (`demiurge_kit/port`) and was never compiled. What the engine learns and the card are for Linux only.
 - **A conversation with two memories, or woken with the end of the last one, is not learned:** it is read again when the panel opens.
 - **The OpenAI-style server is only the one of the [four agents](#four-agents-at-once-with-gufo-inside)**, with gufo inside. The engine that runs from the disk has the panel, the orders on stdin and the tools.
