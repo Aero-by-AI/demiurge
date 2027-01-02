@@ -13,7 +13,7 @@ HERE = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(HERE / 'compiler'))
 import pulse_front as pulse  # noqa: E402
 
-PLAIN = 'Circuit P { Group k = { Expert(3, 7), Head(2, 1) }; At(LastWord) { Scale(k, 0.0f); } At(Always) { Scale(Shared(4), 0.5f); } Prove(k, Random(5)); }'
+PLAIN = 'Circuit P { Group k = { Expert(3, 7), Head(2, 1) }; At(LastWord) { Scale(k, 0.0f); } Prove(k, Random(5)); }'
 plain_before = pulse.write_circuits(pulse.compile_program(PLAIN))
 import signals  # noqa: E402
 from directions import Directions  # noqa: E402
@@ -61,8 +61,12 @@ TOP = 'Concept a = Region("a");\nConcept b = Region("b");\n'             # the b
 
 
 def compiled(body, top=TOP, words=FakeWords(), cases=CASES):
-    plan = pulse.compile_program(f'{top}Circuit A\n{{\n{body}\n}}\n', dict(layers=words.layers, regions=cases.names))
-    return pulse.write_circuits(plan, words, cases)
+    """a body without the Keep that it needs gets one, which is then taken out of the file: these tests look at the rest"""
+    added = 'Keep(' not in body
+    keep = 'Keep({ "added" });' if added else ''
+    plan = pulse.compile_program(f'{top}Circuit A\n{{\n{body}\n{keep}\n}}\n', dict(layers=words.layers, regions=cases.names))
+    text = pulse.write_circuits(plan, words, cases)
+    return re.sub(r'^keep .*\n', '', text, flags=re.M) if added else text
 
 
 def bits(name, layer):
@@ -112,8 +116,8 @@ def test_programs():
     gives('At(FirstWord) ' + OFF + '\nAt(Always) { Scale(Shared(1), 0.5f); }', 'always shared 1 0.5', 'rule 0 0 0 again', off)
     whole = compiled('Group k = { Head(2, 1) };\nAt(LastWord) { Scale(k, 0.0f); }\nProve(k, Random(5));\nRemove(4, a);\nKeep({ "x" });\nAt(FirstWord) ' + OFF)
     check([x.split()[0] for x in whole.splitlines()] == ['pulse', 'circuit', 'stop', 'remove', 'prove', 'last_word', 'keep', 'rule', 'scale', 'end'], whole)
-    two = pulse.write_circuits(pulse.compile_program('Circuit A { At(FirstWord) { Skip(1); } }\n' + PLAIN))
-    check(two == 'pulse 1\ncircuit A\nrule 0 0 0 again\nskip 1\nend\n' + plain_before.removeprefix('pulse 1\n'), 'two circuits: ' + two)
+    two = pulse.write_circuits(pulse.compile_program('Circuit A { At(FirstWord) { Skip(1); } Keep({ "x" }); }\n' + PLAIN), FakeWords())
+    check(two == f"pulse 1\ncircuit A\nstop 5\nkeep 24 {' '.join(map(str, FakeWords().ask('x')))}\nrule 0 0 0 again\nskip 1\nend\n" + plain_before.removeprefix('pulse 1\n'), 'two circuits: ' + two)
     gives('Limit x = Along(3, a) > 0.25f;\nWhen(x) ' + OFF, A3, 'rule 0 1 0 again', 'when 0 above 0.25', off)
 
 
@@ -160,9 +164,68 @@ def test_errors():
     wrong('At(FirstWord) ' + OFF + '\nProve(Head(5, 1), Random(5));', 'a proof is only of what changes At(LastWord)', 6)
     wrong('At(FirstWord) ' + OFF + '\nAt(Always) { Scale(Shared(1), 0.5f); }\nProve(Head(5, 1), Random(5));', 'a proof is only of what changes At(LastWord)', 7)
     wrong('At(LastWord) ' + OFF + '\nProve(Head(5, 1), Random(5));\nAt(FirstWord) ' + OFF, 'its proof would not count this rule', 7)
+    wrong('At(FirstWord) ' + OFF, "'A' acts beyond the last word and has no Keep", 3)
+    wrong('At(FirstWord) ' + OFF + '\nAt(Always) { Scale(Head(5, 1), 0.5f); }\nKeep({ "x" });', 'the two strengths would multiply (use one of the two)', 5)
+    wrong('At(FirstWord) { Push(1, a, 500.0f); }', 'reaches strength 500, out of range (it goes up to 3', 5)
+    wrong(S + 'At(FirstWord) { Push(1, a, 2.0f - 1.5f * s); }', 'reaches strength 3.5', 6)
     for source, part in (('void Main() { At(FirstWord) { Skip(1); } }', 'only works inside a Circuit'), ('void Main() { Skip(1); }', "'Skip' only works inside a Circuit")):
         res, _ = pulse.check_program(source)
         check(len(res['errors']) == 1 and part in res['errors'][0]['message'], f'{source}: {res}')
+
+
+def test_layers():
+    """several removals in one layer: each one gives what was asked, in any order, and a single one is written as it always was"""
+    draw = random.Random(3)
+    w = [[draw.gauss(0, 1) for _ in range(5)] for _ in range(HIDDEN)]
+    real = lambda text: struct.unpack(f'>{len(text) // 8}f', bytes.fromhex(text))  # noqa: E731
+    along = lambda d, m: [sum(x * row[i] for x, row in zip(d, m)) for i in range(5)]  # noqa: E731
+
+    def bend(body):
+        """what the engine does with the lines, one after the other"""
+        m = w
+        for line in compiled(body).splitlines():
+            kind, *rest = line.split()
+            if kind in ('remove', 'route'):
+                up, start = real(rest[4]), real(rest[-1])
+                check(abs(sum(x * x for x in up) - 1) < 1e-6, f'size of {line[:40]}')
+                f, seen = float(rest[2]) * (1 if kind == 'route' else -1), along(start, m)
+                m = [[v + f * u * s for v, s in zip(row, seen)] for row, u in zip(m, up)]
+        return m
+
+    def left(m, name):
+        """the share that stayed, 1: all of it"""
+        d = real(bits(name, 4))
+        now, before = along(d, m), along(d, w)
+        return sum(x * y for x, y in zip(now, before)) / sum(y * y for y in before)
+
+    gives('Remove(4, a, 0.5f);\nRemove(5, b);', f"remove 4 all 0.5 1 {bits('a', 4)}", f"remove 5 all 1 1 {bits('b', 5)}")
+    for first, second in ((1.0, 1.0), (2.0, 2.0), (0.5, 3.0), (1.0, -0.7)):
+        lines = [f"{'Remove' if f > 0 else 'Reinforce'}(4, {n}, {abs(f)}f);" for n, f in (('a', first), ('b', second))]
+        both, turned = bend('\n'.join(lines)), bend('\n'.join(lines[::-1]))
+        check(all(abs(left(both, n) - 1 + f) < 1e-5 for n, f in (('a', first), ('b', second))), f'asked {first} {second}, left {left(both, "a")} {left(both, "b")}')
+        check(all(abs(x - y) < 1e-5 for p, q in zip(both, turned) for x, y in zip(p, q)), 'the order counts')
+    moved = bend('Route(4, a, b);\nRemove(4, a);\nRemove(4, Region("b") + 3.0f * a, 0.5f);'.replace('Region("b")', 'b'))
+    check(abs(left(moved, 'a')) < 1e-5, 'the way the route had stays closed')
+    gives('Route(4, a, b);\nRemove(4, a);', f"route 4 all 1 1 {bits('b', 4)} {bits('a', 4)}", f"remove 4 all 1 1 {bits('a', 4)}")
+    wrong('Remove(4, a);\nRemove(4, a, 0.5f);', 'layer 4 already changes this concept on line 5', 6)
+    wrong('Remove(4, a);\nReinforce(4, -2.0f * a);', 'already changes this concept on line 5', 6)
+    wrong('Remove(4, a);\nRoute(4, a, b);', 'nothing is left to carry (write the Route first', 6)
+    wrong('Remove(4, a);', "'A' acts beyond the last word and has no Keep", 3)
+    check('route 4' in compiled('Remove(4, a, 0.5f);\nRoute(4, a, b);'), 'half of it is still there to carry')
+    check(compiled('Remove(4, a);\nRoute(4, b, a);\nRoute(4, a, b);').count('route 4') == 2, 'another route put something there again')
+    try:
+        compiled('Remove(4, a);\nRemove(4, a + 0.0001f * b);')
+        check(False, 'two directions almost the same were accepted')
+    except pulse.SourceError as e:
+        check('almost the same one (leave out one of the lines 5, 6)' in str(e), str(e))
+
+
+def test_warnings():
+    """a rule that can only act in the next word compiles, and says so"""
+    def warned(body):
+        return pulse.compile_program(f'{TOP}Circuit A\n{{\n{body}\nKeep({{ "x" }});\n}}\n', dict(layers=LAYERS, regions=CASES.names)).get('warnings')
+    check(warned(S + 'When(s > 0.2f, Once) { Scale(Head(2, 1), 0.0f); Push(3, b, 1.0f); Skip(4); }') == [(6, 'this rule is decided after layer 3, so layers 2, 3 only change in the next word')], 'late layers')
+    check(warned(S + 'When(s > 0.2f, Once) { Scale(Head(4, 1), 0.0f); }') is None and warned(S + 'When(s > 0.2f) { Scale(Head(2, 1), 0.0f); }') is None, 'warned for nothing')
 
 
 def write_tiny(path):
@@ -192,6 +255,8 @@ if __name__ == '__main__':
         sys.exit()
     test_programs()
     test_errors()
+    test_layers()
+    test_warnings()
     for failure in failures:
         print('FAIL', failure)
     print(f'{done - len(failures)} of {done} passed')

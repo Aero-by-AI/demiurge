@@ -8,6 +8,7 @@
 //   pulse FILE                    puts in the circuits of a compiled file of Pulse (PulseChat.h). The conversation goes on.
 //                                 A file says which model it was made for (ModelMark.h); one of another model, or that does not say it, is refused.
 //                                 model=any at the end, in `pulse`, `inject` and `fire`: it goes in anyway. told: what is worth knowing of it.
+//                                 doubt: why one does not count as proven in this model, or empty. sharing: who changes the same layers.
 //   stamp FILE                    writes in the file that it is good for this model too: one that is old, or that was proved in both.
 //   unpulse [NAME]                takes that one out, or all of them: the weights are again those of the file. What was read stays as it was read.
 //   circuits                      tells what is in.
@@ -374,7 +375,11 @@ int main(int argc, char** argv)
 			for (const Pulse::RuledCircuit& each : circuits.rules.circuits)
 				if (each.circuit.name == name)
 					rules = each.rules.list.size();
-			list += std::string(list.empty() ? "" : ",") + "{\"name\":\"" + EscapeJson(name) + "\",\"weights\":" + std::to_string(circuit.distortions.size()) + ",\"always\":" + std::to_string(circuit.always.size()) + ",\"last_word\":" + std::to_string(Pulse::ListActions(circuit).size()) + ",\"rules\":" + std::to_string(rules) + "}";
+			std::string sharing;
+			for (const std::string& other : Pulse::ListSharing(circuits.live, name))
+				sharing += (sharing.empty() ? "\"" : ",\"") + EscapeJson(other) + "\"";
+			list += std::string(list.empty() ? "" : ",") + "{\"name\":\"" + EscapeJson(name) + "\",\"weights\":" + std::to_string(circuit.distortions.size()) + ",\"always\":" + std::to_string(circuit.always.size()) + ",\"last_word\":" + std::to_string(Pulse::ListActions(circuit).size()) + ",\"rules\":" + std::to_string(rules)
+				+ ",\"doubt\":\"" + EscapeJson(circuits.doubts[name]) + "\",\"sharing\":[" + sharing + "]}";
 		}
 		PrintLine("{\"event\":\"circuits\",\"circuits\":[" + list + "],\"matrices\":" + std::to_string(circuits.live.changed.size()) + writeTold(told) + "}");
 	};

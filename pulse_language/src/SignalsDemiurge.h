@@ -240,6 +240,7 @@ namespace Pulse
 	}
 
 	// The answers to keep, without the circuit and with all of it. At the end it is out, also after an error.
+	// Without it, but with the matrices that it changes already in 32 bits: see ProveCircuit.
 	inline bool KeepRuled(DemiurgeEngine& engine, LiveRules& rules, const RuledCircuit& ruled, std::vector<AnswerReport>& kept, std::string& error)
 	{
 		const Circuit& circuit = ruled.circuit;
@@ -256,7 +257,13 @@ namespace Pulse
 			}
 			return true;
 		};
-		if (!readAll(&AnswerReport::before, nullptr) || !InjectRuled(engine.live, rules, ruled, error))
+		bool still = !circuit.distortions.empty() && !kept.empty();
+		if (still && !InjectStill(engine.live, circuit, error))
+			return false;
+		bool read = readAll(&AnswerReport::before, nullptr);
+		if (still)
+			EjectCircuit(engine.live, circuit.name);
+		if (!read || !InjectRuled(engine.live, rules, ruled, error))
 			return false;
 		bool good = readAll(&AnswerReport::after, &circuit);
 		EjectRuled(engine.live, rules, circuit.name);

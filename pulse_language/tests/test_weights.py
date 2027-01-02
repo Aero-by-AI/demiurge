@@ -2,6 +2,7 @@
     test_weights.py run BUILD_FOLDER TINY_FOLDER"""
 import json
 import random
+import re
 import struct
 import subprocess
 import sys
@@ -22,6 +23,7 @@ Circuit Mix
 	Reinforce(2, a - 0.5f * b, 0.7f);
 	Remove(3, b, 2.0f);
 	Route(1, b, a, 0.8f);
+	Keep({ "added" });
 }
 '''
 
@@ -37,6 +39,8 @@ def run(build, tiny):
     sys.path.insert(0, str(HERE / 'compiler'))
     import pulse_front
     import words  # noqa: F401  it says where the tokenizer is
+    sys.path.insert(0, str(HERE / 'tests' / 'signals'))
+    from test_signals import FakeWords
     from directions import Directions
     from tokenizer import read_keys
     changed = 0
@@ -52,7 +56,8 @@ def run(build, tiny):
         (folder / 'b.npy').write_bytes(write_array(shape, draw))
         directions = Directions(folder, *shape)
         plan = pulse_front.compile_program(PROGRAM, dict(layers=shape[0], regions=directions.names))
-        (folder / 'mix.circuit').write_text(pulse_front.write_circuits(plan, None, directions))
+        text = pulse_front.write_circuits(plan, FakeWords(*shape), directions)
+        (folder / 'mix.circuit').write_text(re.sub(r'^(keep|stop) .*\n', '', text, flags=re.M))  # Only the weights are looked at here.
         subprocess.run([build / 'test_live', gguf, tiny / f'{model}.tokens.txt', 'decode', folder / 'mix.circuit', folder / 'out.bin'], check=True, stdin=subprocess.DEVNULL, timeout=30)
         # The same circuit in the program that a person runs: in, and out again.
         r = subprocess.run([build / 'pulse_run', gguf, tiny / f'{model}.tokens.txt', folder / 'mix.circuit', '--seed', '1'], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)

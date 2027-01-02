@@ -150,6 +150,31 @@ def one(model):
         check(0 < chat.order(text)['kl'] != here['kl'], 'measure with the plug alone')
         chat.order('unplug')
 
+        # What the proof said goes in the file, and the chat tells when a circuit has none for what it is now.
+        told = lambda name: next(c for c in chat.order(f'pulse {folder / name}.circuit')['circuits'] if c['name'] == 'J')  # noqa: E731
+        never = compiled(SIGNAL + 'When(s > 0.9999f) { EndAnswer(); }\nRemove(1, b, 0.5f);\nKeep({ "ab" }, 1);', words=words, cases=cases).replace('circuit A', 'circuit J')
+        weak, strong = never.replace('all 0.5 1', 'all 1e-30 1'), compiled('At(FirstWord) { EndAnswer(); }\nKeep({ "ab" }, 6);', words=words, cases=cases).replace('circuit A', 'circuit J')
+        for name, text_in, verdict in (('holds', weak, 'proven'), ('breaks', strong, 'refused')):
+            path = folder / f'{name}.circuit'
+            path.write_text(text_in)
+            check(told(name)['doubt'] == 'never proved', f'{name}: before the proof')
+            chat.order('unpulse')
+            for _ in range(2):
+                r = subprocess.run([BUILD / 'pulse_run', gguf, path, '--seed', '3', '--mode', 'fast'], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+            lines = path.read_text().removeprefix(text_in).splitlines()
+            check(r.returncode == 0 and len(lines) == 1 and lines[0].startswith('# judged J ') and lines[0].endswith(f' {verdict} {gguf.name}'), f'{name}: {lines} {r.stderr[-200:]}')
+            check(told(name)['doubt'] == ('' if verdict == 'proven' else 'refused by its proof'), f'{name}: after the proof')
+            chat.order('unpulse')
+        good = (folder / 'holds.circuit').read_text()
+        (folder / 'changed.circuit').write_text(good.replace('all 1.00000000e-30 1', 'all 1 1').replace('all 1e-30 1', 'all 1 1'))
+        check(told('changed')['doubt'] == 'changed after its proof', 'a strength changed by hand')
+        shared = chat.order(f"pulse {folder / 'weights'}.circuit")['circuits']
+        check([c['sharing'] for c in shared] == [['C0'], ['J']], f'two circuits in one layer: {shared}')
+        chat.order('unpulse')
+        (folder / 'other.circuit').write_text(good.replace(gguf.name, 'another model.gguf'))
+        check(told('other')['doubt'] == 'proved only in another model.gguf', 'proved in another model')
+        check(chat.order('unpulse')['circuits'] == [], 'all out')
+
         # Two at once, out in the other order; what is refused leaves nothing.
         chat.order(f"pulse {folder / 'weights'}.circuit")
         chat.order(f"pulse {folder / 'push'}.circuit")

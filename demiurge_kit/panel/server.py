@@ -253,6 +253,11 @@ class Chat:
 
     def names(self): return sorted(p.relative_to(MEMORIES).with_suffix("").as_posix() for p in MEMORIES.rglob("*.fire"))  # With the ones made by sleeping: sleep/MMDD-HHMMSS (sono/ in the first version).
 
+    def tell_doubts(self, new):
+        """What the engine says of circuits that came in: no proof that counts here, and others that change the same layers. An older engine says nothing."""
+        doubts = [f"{c['name']}: {c['doubt']}" for c in new if c.get("doubt")]; names = {c["name"] for c in new}; others = sorted({o for c in new for o in c.get("sharing") or () if o not in names})
+        return (f" No proof counts for it in this model ({'; '.join(doubts)})." if doubts else "") + (f" It changes the same layers as {', '.join(others)}: one may undo part of the other." if others else "")
+
     def put_circuit(self, text):
         """`/inject NAME` and `/remove [NAME]`, typed by the user: a circuit of Pulse goes into the model that is running, or comes out. The model is not told."""
         order, *rest = text.split(maxsplit=1); name = rest[0].strip().removesuffix(".circuit") if rest else ""; puts = order == "/inject"
@@ -272,7 +277,7 @@ class Chat:
                 if got["event"] != "circuits": return f"{found} did not go in: {got.get('error')}"
                 new = [c for c in got["circuits"] if c["name"] not in before]; self.circuits[found] = [c["name"] for c in new]
                 does = [(sum(c[k] for c in new), what) for k, what in (("weights", "changes in the weights"), ("always", "pieces with another strength"), ("last_word", "pieces changed only on the last word of the question"), ("rules", "rules during the answer"))]
-                said = f"Injected: {found} ({', '.join(f'{what}: {n}' for n, what in does if n)}). In effect from the next words on, until /remove {found}." + (ELSEWHERE if got.get("told") else "")
+                said = f"Injected: {found} ({', '.join(f'{what}: {n}' for n, what in does if n)}). In effect from the next words on, until /remove {found}." + (ELSEWHERE if got.get("told") else "") + self.tell_doubts(new)
             else:
                 gone = [found] if name else list(self.circuits)
                 for g in gone:

@@ -46,3 +46,4 @@ py_never	compiler/signals.py	if low >= 1 or high <= -1 or low >= high:	if low >=
 py_proof	compiler/signals.py	            if any(p in rule['scales'] for p in pieces):	            if False:
 py_index	compiler/signals.py	signals[s] = len(signals)	signals[s] = 0
 py_layer	compiler/signals.py	bits(s[0], s[1], rule['line'])	bits(0, s[1], rule['line'])
+keep_still	src/SignalsDemiurge.h	bool still = !circuit.distortions.empty() && !kept.empty();	bool still = false;

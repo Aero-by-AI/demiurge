@@ -50,6 +50,8 @@ def main():
             if pulse_front.needs_directions(plan) and not directions:
                 sys.exit(f'{path.name}: this program has a Concept, say where the directions are with --directions')
             text = pulse_front.write_circuits(plan, words, directions)
+            for line, said in plan.get('warnings', ()):
+                print(f'{path.name}: warning, line {line}: {said}', file=sys.stderr)
     except (pulse_front.SourceError, from_trace.TraceError, OSError, ValueError) as e:
         sys.exit(f'{path.name}: {e}')
     if a.out:

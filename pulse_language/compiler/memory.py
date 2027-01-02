@@ -48,9 +48,14 @@ class Reader(base._Reader):
         return Node('moment', p, moment=WAKE, body=self.read_body())
 
 
+class Memory(int):
+    """Equal slot counts can belong to different Remember calls."""
+
+
 class Runner(base._Runner):
     def __init__(self, program, context):
         super().__init__(program, context)
+        self.memories = []
         self.fired = None
 
     def run(self):
@@ -59,6 +64,9 @@ class Runner(base._Runner):
         for c in circuits:
             if c.get('memory') and len(circuits) > 1:
                 raise pulse.SourceError(c['line'], 1, f"'{c['name']}' is a memory and has to be the only circuit of its program", 'the others go in and out by themselves, from another file')
+        for memory, where in self.memories:
+            if not any(c.get('memory') is memory for c in circuits):
+                self.warn(where, f'Remember({memory}) is never used by Fire')
         return plan
 
     def run_circuit(self, node):
@@ -66,10 +74,10 @@ class Runner(base._Runner):
         try:
             super().run_circuit(node)
         except pulse.SourceError as e:
-            if not self.fired or 'changes nothing' not in e.message:
+            if not self.fired or not (e.message == f"the circuit '{node.name}' changes nothing" or 'has no Keep' in e.message):
                 raise
             c, self.circuit = self.circuit, None
-            if not (c['proofs'] or c['keep'] or c['between']):
+            if c and not self.rules and not (c['changes'] or c['layers'] or c['always'] or c['proofs'] or c['keep'] or c['between']):
                 self.plan['circuits'].append({'name': node.name, 'line': node.line, 'between': None, 'layers': [], 'always': [], 'keep': [], 'proofs': [], 'rules': [], 'memory': self.fired[0]})
                 return
         if self.fired:
@@ -83,7 +91,9 @@ class Runner(base._Runner):
     def f_Remember(self, node, slots=SLOTS):
         if not MIN_SLOTS <= slots <= MAX_SLOTS:
             self.fail(node, f'Remember takes from {MIN_SLOTS} to {MAX_SLOTS} places, not {slots}', 'they are what is left in the context after it fires')
-        return slots
+        memory = Memory(slots)
+        self.memories.append((memory, node))
+        return memory
 
     def f_Fire(self, node, memory):
         if self.moment != WAKE:

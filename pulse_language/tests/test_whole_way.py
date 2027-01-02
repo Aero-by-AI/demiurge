@@ -36,7 +36,7 @@ def one(case):
     source = from_trace.assemble(events, name, rank, take)
     (folder / 'program.pulse').write_text(source)
     (folder / 'program.circuit').write_text(pulse_front.write_circuits(pulse_front.compile_program(source)))
-    code, lines, out = run(BUILD / 'pulse_run', gguf, tokens, folder / 'program.circuit', '--seed', 3, '--mode', mode)
+    code, lines, out = run(BUILD / 'pulse_run5', gguf, tokens, folder / 'program.circuit', '--seed', 3, '--mode', mode)
     if code:
         return name, [f'pulse_run: {out[-300:]}'], None
     by = {e['event']: e for e in lines}
@@ -85,7 +85,7 @@ def ask(case):
     asked = plain.replace('end\n', ''.join(f"question {' '.join(q)}\n" for q in questions) + ''.join(f"keep 5 {' '.join(q)}\n" for q in kept) + 'end\n')
     (folder / 'plain.circuit').write_text(plain)
     (folder / 'asked.circuit').write_text(asked)
-    code, lines, out = run(BUILD / 'pulse_run', gguf, folder / 'asked.circuit', '--seed', 3, '--mode', mode)
+    code, lines, out = run(BUILD / 'pulse_run5', gguf, folder / 'asked.circuit', '--seed', 3, '--mode', mode)
     if code:
         return f'ask-{model}-{mode}', [out[-300:]], None
     proofs = [e for e in lines if e['event'] == 'proof']
@@ -94,7 +94,7 @@ def ask(case):
         bad.append(f'questions {[p["question"] for p in proofs]}')
     for q, proof in zip(questions, proofs):
         (folder / 'one.txt').write_text(' '.join(q))
-        _, alone, out = run(BUILD / 'pulse_run', gguf, folder / 'one.txt', folder / 'plain.circuit', '--seed', 3, '--mode', mode)
+        _, alone, out = run(BUILD / 'pulse_run5', gguf, folder / 'one.txt', folder / 'plain.circuit', '--seed', 3, '--mode', mode)
         one = next(e for e in alone if e['event'] == 'proof')
         for field in ('first', 'base', 'together', 'doses', 'alone', 'equal_push', 'acting'):
             if one[field] != proof[field]:
@@ -113,7 +113,7 @@ def ask(case):
     good = outcome == 'holds' and len(answers) == 2 and all(e['changed_at'] < 0 for e in answers)
     if lines[-1]['event'] != ('proven' if good else 'refused'):
         bad.append(f'ended with {lines[-1]}')
-    if run(BUILD / 'pulse_run', gguf, folder / 'plain.circuit', '--seed', 3)[0] == 0:
+    if run(BUILD / 'pulse_run5', gguf, folder / 'plain.circuit', '--seed', 3)[0] == 0:
         bad.append('ran without questions and without a text')
     return f'ask-{model}-{mode}', bad, None
 
@@ -135,7 +135,7 @@ def close(case):
     text = text.replace('prove', f"between {events[0]['a']} {events[0]['b']}\nprove", 1)
     text = text.replace('end\n', ''.join(f"question {' '.join(q)}\n" for q in questions) + f"keep 4 {' '.join(words[20:31])}\nend\n")
     (folder / 'c.circuit').write_text(text)
-    code, lines, out = run(BUILD / 'pulse_run', gguf, folder / 'first.txt', folder / 'c.circuit', '--seed', 3)
+    code, lines, out = run(BUILD / 'pulse_run5', gguf, folder / 'first.txt', folder / 'c.circuit', '--seed', 3)
     if code:
         return name, [out[-300:]], None
     by = {e['event']: e for e in lines}                                 # of the proofs, the last question

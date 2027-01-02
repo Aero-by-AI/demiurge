@@ -15,10 +15,12 @@ echo "compiling: $F"
 build() { turn; ( g++ $F "$2" "${@:3}" -o $B/$1 -ldl > $O/$1.build 2>&1; echo "$? $2" >> $O/built ) & }
 # The first four need the sources of gufo.
 for f in {direct_query,answer_trace,synthetic_debugger,pulse_language}/tools/*.cpp pulse_language/chat/*.cpp {direct_query,answer_trace,synthetic_debugger,pulse_language}/tests/*.cpp pulse_language/tests/signals/*.cpp; do
-	case $f in */test_bind.cpp|*/test_ops.cpp|*/test_step.cpp|*/dq_inspect.cpp|*/fake_plugin.cpp) continue;; esac
+	case $f in */test_bind.cpp|*/test_ops.cpp|*/test_step.cpp|*/dq_inspect.cpp|*/fake_plugin.cpp|pulse_language/tests/test_engine.cpp) continue;; esac
 	build $(basename $f .cpp) $f
 done
-build fake_plugin.so direct_query/tests/fake_plugin.cpp -shared -fPIC; wait
+build fake_plugin.so direct_query/tests/fake_plugin.cpp -shared -fPIC
+# A tiny model seldom has the 19 different draws that a proof needs: these two run the 5 that their tests ask for.
+build pulse_run5 pulse_language/tools/pulse_run.cpp -DPULSE_LEAST_DRAWS=5; build test_engine pulse_language/tests/test_engine.cpp -DPULSE_LEAST_DRAWS=5; wait
 echo "compiled $(grep -c '^0 ' $O/built) of $(wc -l < $O/built)"; for f in $(grep -v '^0 ' $O/built | cut -d' ' -f2); do echo "-- $f"; grep -m2 error: $O/$(basename $f .cpp).build | cut -c1-220; done
 
 one() { n=$1; shift; turn; ( s=$(date +%s); timeout ${LIMIT:-300} "$@" > $O/$n.txt 2>&1 </dev/null; echo "$? $n $(( $(date +%s) - s ))s" >> $O/tests ) & }
@@ -26,7 +28,7 @@ file() { ls $T/$1*.gguf | head -1; }
 control() { n=$1; shift; one $n bash -c '"$@"; [ $? = 1 ]' _ "$@"; }; words() { tr -s ' \n\t,' '\n' < $1 | sort -n | tail -1; }  # control: a planted error, that has to show.
 one wide $B/test_wide; one inject $B/test_inject; one transposed $B/test_transposed; one rounding $B/test_block --rounding
 one crew python3 direct_query/tests/test_crew.py $B/dq_crew $B/fake_plugin.so; one server python3 agents/tests/test_server.py; one memories python3 demiurge_kit/tests/test_memories.py
-one language python3 pulse_language/tests/test_language.py $C; one signals python3 pulse_language/tests/signals/test_signals.py; one signal_rules $B/test_rules
+one language python3 pulse_language/tests/test_language.py $C; one signals python3 pulse_language/tests/signals/test_signals.py; one signal_rules $B/test_rules; one judged $B/test_judged $P/judged
 for m in fused3 split_ties allq8 no_ple; do k=$T/$m.tokens.txt; f=$(file $m); timeout 60 python3 pulse_language/tests/signals/test_signals.py $f > $P/$m.circuit </dev/null
 	for s in float32 decode; do d=$P/$m.$s; mkdir -p $d/reading $d/split $d/sockets
 		one block.$m.$s $B/test_block $f $k $s; one parallel.$m.$s $B/test_parallel $f $k $s; one reading.$m.$s $B/test_reading $f $k $d/reading $s; one split.$m.$s $B/test_split $f $k $s $d/split; one sockets.$m.$s $B/test_sockets $f $k $s $d/sockets

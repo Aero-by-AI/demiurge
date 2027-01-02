@@ -6,7 +6,9 @@
 // Lines: text; then for each circuit: a proof for each question, judged for each proof, kept for each answer to keep,
 // and `proven` or `refused`, with `on` if there is a text. A circuit that distorts the weights or has rules also gives, on the text, `answer`
 // three times: before it goes in, with it in, and after it is out. The rules are not in the proof, but they are in the answers to keep.
+// The verdict is also written in FILE.circuit, in a line of comment (Judged.h): the chat tells when a circuit goes in without it.
 
+#include "../src/Judged.h"
 #include "../src/SignalsDemiurge.h"
 
 inline std::string WriteList(const std::vector<double>& values)
@@ -145,6 +147,7 @@ int main(int argc, char** argv)
 		pair = { (int32_t)text.answer, (int32_t)text.runnerUp };
 	}
 	Pulse::LiveRules rules;
+	std::vector<Pulse::Judged> judged;
 	for (Pulse::RuledCircuit& ruled : circuits)
 	{
 		const Pulse::Circuit& circuit = ruled.circuit;
@@ -157,6 +160,7 @@ int main(int argc, char** argv)
 			return PrintError(error);
 		PrintReport(circuit, report);
 		PrintLine(std::string("{\"event\":\"") + (circuit.proven ? "proven" : "refused") + "\",\"circuit\":\"" + circuit.name + "\"}");
+		judged.push_back({ circuit.name, Pulse::SumCircuit(ruled), circuit.proven, std::filesystem::path(plain[0]).filename().string() });
 		if (!circuit.proven || !withText)
 			continue;
 		std::vector<float> logits;
@@ -167,5 +171,8 @@ int main(int argc, char** argv)
 		PrintLine("{\"event\":\"on\",\"circuit\":\"" + circuit.name + "\",\"margin\":" + WriteReal((double)logits[(size_t)two[0]] - (double)logits[(size_t)two[1]]) + ",\"winner\":" + std::to_string(winner) + "}");
 	}
 	CloseModel(model);
+	file.close();
+	if (!judged.empty() && !Pulse::SaveJudged(plain.back(), judged, error))
+		return PrintError(error);
 	return 0;
 }

@@ -38,6 +38,7 @@ namespace Pulse
 		std::vector<Circuit> circuits;
 		std::list<Changed> changed;
 		Sockets sockets; // The pieces changed in every word.
+		std::string still; // The circuit of this name has its matrices in 32 bits and changes nothing.
 	};
 
 	struct DemiurgeEngine
@@ -170,9 +171,11 @@ namespace Pulse
 						w->type = TYPE_F32;
 						w->rowBytes = w->cols * sizeof(float);
 					}
-					DistortMatrix(d, w->rows, w->cols, found->room);
+					if (circuit.name != live.still)
+						DistortMatrix(d, w->rows, w->cols, found->room);
 				}
-			AddPlugs(circuit.always, 0, UINT32_MAX, live.sockets);
+			if (circuit.name != live.still)
+				AddPlugs(circuit.always, 0, UINT32_MAX, live.sockets);
 		}
 	}
 
@@ -199,6 +202,8 @@ namespace Pulse
 	inline bool EjectCircuit(Live& live, const std::string& name)
 	{
 		size_t before = live.circuits.size();
+		if (live.still == name)
+			live.still.clear();
 		live.circuits.erase(std::remove_if(live.circuits.begin(), live.circuits.end(), [&](const Circuit& circuit) { return circuit.name == name; }), live.circuits.end());
 		RefreshLive(live);
 		return live.circuits.size() != before;
@@ -213,8 +218,20 @@ namespace Pulse
 
 	inline bool TurnOn(DemiurgeEngine& engine, const Circuit& circuit, std::string& error) { return InjectCircuit(engine.live, circuit, error); }
 
+	inline bool InjectStill(Live& live, const Circuit& circuit, std::string& error)
+	{
+		live.still = circuit.name;
+		if (InjectCircuit(live, circuit, error))
+			return true;
+		live.still.clear();
+		return false;
+	}
+
+	inline bool TurnOnStill(DemiurgeEngine& engine, const Circuit& circuit, std::string& error) { return InjectStill(engine.live, circuit, error); }
+
 	inline void TurnOff(DemiurgeEngine& engine)
 	{
+		engine.live.still.clear();
 		engine.live.circuits.pop_back();
 		RefreshLive(engine.live);
 	}
@@ -231,7 +248,8 @@ namespace Pulse
 		text.model = &model;
 		text.always.clear();
 		for (const Circuit& circuit : engine.live.circuits)
-			text.always.insert(text.always.end(), circuit.always.begin(), circuit.always.end());
+			if (circuit.name != engine.live.still)
+				text.always.insert(text.always.end(), circuit.always.begin(), circuit.always.end());
 		text.words.assign(tokens.size(), WordRecord{});
 		std::vector<float> logits, residual;
 		RunState run;

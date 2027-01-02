@@ -35,7 +35,7 @@ def wrong(source, part):
 
 
 FIRE = 'At(WakeUp) { Fire(talk); }'
-OTHER = 'Circuit Other { At(Always) { Scale(Shared(1), 0.5f); } }'
+OTHER = 'Circuit Other { At(Always) { Scale(Shared(1), 0.5f); } Keep({ "a" }); }'
 write = lambda source: pulse.write_circuits(pulse.compile_program(source))
 check(write(program('Memory talk = Remember(16);\n' + FIRE)) == 'pulse 1\ncircuit Talk\nremember 16\nend\n', 'the recipe')
 check('remember 32\n' in write(program('At(WakeUp) { Fire(Remember()); }')), 'without the number')
@@ -44,6 +44,7 @@ wrong(program('Memory talk = Remember();\nFire(talk);'), 'only works inside At(W
 wrong(program('Memory talk = Remember();\n' + FIRE + FIRE), 'already fires a memory')
 wrong(program('Memory talk = Remember();\n' + FIRE + '\nAt(Always) { Scale(Shared(1), 0.5f); }'), 'has nothing else')
 wrong(program('Memory talk = Remember();\n' + FIRE + '\nKeep({ "a" });'), 'has nothing else')
+wrong(program('Memory talk = Remember();\n' + FIRE + '\nAt(FirstWord) { Skip(0); }'), 'has nothing else')
 wrong(program('Memory talk = Remember();\nAt(WakeUp) { Fire(talk); Scale(Shared(1), 0.5f); }'), 'cannot be inside At(WakeUp)')
 wrong(program('Memory talk = Remember();\n' + FIRE, OTHER), 'only circuit of its program')
 wrong(program('Memory talk = Remember();'), 'changes nothing')

@@ -351,7 +351,7 @@ Open the page and give the path of the `.gguf`: it is asked the first time. Then
 - **Talk.** The panel picks the fastest engine your processor runs, applies the chat template, and reads only what is new in each message.
 - **Plain calculations** are answered by the panel, exactly and without the model ("What is 15% of 250?"). In doubt, the model answers. `CALCULATOR=0` turns it off; `CALCULATOR=2` also hands the model the calculations inside a longer message.
 - **It learns from use.** What was read is kept in `demiurge_kit/learned`, and a conversation opened again goes on without being read again. Type `/learned` to see what is kept and `/learned forget` to erase it. **These files hold the words of your conversations.** `LEARN_DIR=` (empty) turns it off.
-- **Circuits.** A `.circuit` file (compiled by [Pulse Core](https://github.com/Aero-by-AI/pulse-core)) in `demiurge_kit/circuits` goes into the weights and comes out between two answers. `circuits/example.circuit` is an example. A circuit or a memory says which model it was made for, and another model refuses it. One made before this, or just compiled, says nothing and is refused too: if it is of the model that is open, `/stamp NAME` writes that in it.
+- **Circuits.** A `.circuit` file (compiled by [Pulse Core](https://github.com/Aero-by-AI/pulse-core)) in `demiurge_kit/circuits` goes into the weights and comes out between two answers. `circuits/example.circuit` is an example. A circuit or a memory says which model it was made for, and another model refuses it. One made before this, or just compiled, says nothing and is refused too: if it is of the model that is open, `/stamp NAME` writes that in it. A circuit goes in with or without a proof, and the panel tells you when it has none that counts in this model: [how to prove one](#proving-a-circuit).
 - **Memory.** Sleep turns the conversation held into a memory file in `demiurge_kit/memory`; wake fires it once on an empty engine, and it leaves. With one memory in, the buttons of the others say **Add**: a second one comes in and the conversation goes on (`/add NAME`). **No memory** takes them all out and starts again.
 - **Stop** cuts the answer after the word being made.
 
@@ -424,7 +424,7 @@ They run on models of a few megabytes with drawn weights, so they need neither t
 bash run_tests.sh
 ```
 
-In our last run 150 of 152 passed. The two that fail, `chat_inject` and `whole_way`, fail in the same way in the version before this one: with numpy 1.26 the drawn models come out different from the ones those two tests were written on.
+In our last run 151 of 153 passed. The two that fail, `chat_inject` and `whole_way`, fail in the same way in the version before this one: with numpy 1.26 the drawn models come out different from the ones those two tests were written on.
 
 By hand: `python3 direct_query/tools/make_tiny.py FOLDER` makes the models, and the first lines of each test say what to give it. Four programs are left out because they need more than this repository has: `test_bind`, `test_ops`, `test_step` and `dq_inspect` compare with gufo, so they want the sources of [gufo](https://github.com/gufo-org/gufo) 0.42 in `direct_query/gufo_ref` (then `direct_query/tools/build_linux.sh`).
 
@@ -541,7 +541,7 @@ Typed in the place of a message. The model is not told.
 |---|---|
 | `ask` | The conversation in tokens. What was already read is not read again. |
 | `plug`, `unplug`, `plugs` | Strength of a head or an expert from the next word on. |
-| `pulse FILE`, `unpulse`, `circuits` | Circuits of a compiled Pulse file, in and out by name. |
+| `pulse FILE`, `unpulse`, `circuits` | Circuits of a compiled Pulse file, in and out by name. `doubt` says why one has no proof that counts in this model; `sharing`, which others change the same layers. |
 | `compact`, `inject`, `eject` | What is held becomes a small change of the weights; start empty with it on; take it away. |
 | `kindle`, `fire` | What is held becomes a circuit that fires once; fire it on an empty engine. |
 | `add` | Fire another one beside the conversation that is held: its positions come after it, and the conversation goes on. |
@@ -554,6 +554,21 @@ Typed in the place of a message. The model is not told.
 | `learned`, `learned forget` | What was learned with this model; erase it. |
 | `expert_device cpu`, `expert_device gpu` | Where the experts are multiplied. |
 | `mark`, `back`, `held`, `state`, `weights` | Keep and come back to a place; hashes of the state and of the matrices. |
+
+## Proving a circuit
+
+`pulse_run` judges the circuits of a compiled file on the model itself, from the disk. It compiles like the other tools ([The tools](#3-the-tools)), from `pulse_language/tools`:
+
+```sh
+./pulse_run MODEL.gguf NAME.circuit --seed 1
+```
+
+- **Against draws.** The pieces of a `Prove` have to move the answer more than other pieces of the same kind, drawn at random. At least 19 draws are run, also when the file asks for fewer: with 19, on one text, chance alone passes at most 1 time in 20. Trying several groups asks for more: `Random(19, 3)` runs 59.
+- **The right word.** With a target, `Prove(key, Random(19), questions, "word")`, the circuit also has to make the model write that word first in every question, and the model alone must not write it.
+- **What has to stay.** A circuit that stays in the weights has no draws to face, so the compiler asks for a `Keep`: questions whose answers may not change. Both sides are read with the same matrices in 32 bits, so a difference is of the circuit and not of the change from 8 bits to 32.
+- **The verdict stays in the file**, in a comment line with the name of the model. The panel and the `pulse` command read it and say when a circuit was never proved, was refused, was proved only in another model, or was changed after its proof. It goes in all the same: the choice is yours.
+
+Circuits compiled before this go in as they always did, and count as never proved.
 
 ## The tools
 
@@ -570,7 +585,7 @@ Each is one program in `direct_query/tools` or `answer_trace/tools`, and prints 
 | `dq_heads`, `dq_heads_answer` | Which attention heads carry the old part of a conversation. |
 | `dq_wake`, `dq_seed`, `dq_recall`, `dq_lean`, `dq_lean_sweep` | The memory experiments: wake thread, memory written into the state, recall, leaning the weights, and how far, where and in which piece they can lean. |
 | `dq_chunks` | Does reading the memory of a long text in chunks give the same next words? |
-| `pulse_run` (in `pulse_language/tools`) | Runs the proofs written in a compiled Pulse Core circuit. `/inject` does not run them. |
+| `pulse_run` (in `pulse_language/tools`) | Runs the proofs written in a compiled Pulse Core circuit and writes the verdict in its file ([Proving a circuit](#proving-a-circuit)). `/inject` does not run them: it reads the verdict. |
 | `dq_spread` | How far the smallest change spreads (the propagation coefficient that goes beside every KL). |
 | `dq_time`, `dq_disk`, `dq_block` | Where the time of a token goes; what the SSD gives; the cost and the proof of a block. |
 | `dq_split` | Cuts the experts in base and rest. The files only work with the model they were cut from. |
@@ -580,7 +595,7 @@ Each is one program in `direct_query/tools` or `answer_trace/tools`, and prints 
 - **Runs on the real Qwen4:** the engine (AMD desktop and Intel notebook), guess and check, the kept reading, branches, sockets, the trace of the last word, the trace in blocks, its MCP server, Pulse circuits in and out, the wake thread, the fire-once memory in a small trial, two memories in one conversation, the plain calculations, what it learns from use, the experts multiplied on an AMD card, the panel on AMD and on Intel.
 - **Only on small models so far:** base and rest (`Split.h`), the debugger with a tape (`synthetic_debugger/`).
 - **One family of models:** Qwen4 35B A3B, in Q8_0 on both machines and in 4 bits (`UD-Q4_K_XL`) only on the notebook, with the engine from before this version. Other files are refused unless you pass `--any-shape`, which exists for the tiny test models.
-- **Not all of today's Pulse Core:** the language went ahead of this engine. A memory circuit with `Write`, and a proof that names the right word (the `target` line), are refused. `pulse_run` makes the draws that the file asks for and does not know the minimum of 19 that Pulse Core now has.
+- **Not all of today's Pulse Core:** the language went ahead of this engine. A memory circuit with `Write` is refused.
 - **Linux only today.** The port to Windows is written (`demiurge_kit/port`) and was never compiled. What the engine learns and the card are for Linux only.
 - **A conversation with two memories, or woken with the end of the last one, is not learned:** it is read again when the panel opens.
 - **The OpenAI-style server is only the one of the [four agents](#four-agents-at-once-with-gufo-inside)**, with gufo inside. The engine that runs from the disk has the panel, the orders on stdin and the tools.

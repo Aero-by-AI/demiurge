@@ -230,15 +230,18 @@ static void TestFile(Bench& bench, Model& model, const char* path, const Logits&
 			const Pulse::Kept& asked = ruled.circuit.kept[i];
 			for (bool inside : { false, true })
 			{
+				bool still = !inside && !ruled.circuit.distortions.empty(); // The answer without it is read with its matrices already in 32 bits.
 				if (inside)
 					Pulse::InjectRuled(live, rules, ruled, error);
+				if (still)
+					Pulse::InjectStill(live, ruled.circuit, error);
 				Pulse::RulesRun run;
 				RunState state;
 				Pulse::Tokens said;
 				Pulse::OpenRuled(live, rules, bench.storage, asked.question, asked.words, inside ? &ruled.circuit : nullptr, run, state, error);
 				Pulse::AnswerWithRules(run, state, asked.question, asked.words, ruled.circuit.stop, said, error);
 				Check("keep: the answer", !said.empty() && said == (inside ? kept[i].after : kept[i].before));
-				if (inside)
+				if (inside || still)
 					Pulse::EjectRuled(live, rules, ruled.circuit.name);
 			}
 			Check("keep: the first other word", (kept[i].before == kept[i].after) == (kept[i].changedAt < 0));

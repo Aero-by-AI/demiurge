@@ -366,6 +366,37 @@ int main(int argc, char** argv)
 		Pulse::EjectCircuit(live, circuit.name);
 	}
 
+	// Held still: the same matrices in 32 bits with nothing changed, as with a strength that is lost in the rounding. In the fast mode
+	// of a model in 8 bits that alone gives other numbers, and they are not of the circuit.
+	{
+		Pulse::Circuit circuit = circuits[1], weak = circuits[1];
+		Pulse::ScaleAlways(circuit, { Pulse::Shared(0) }, 0);
+		for (Pulse::Distortion& d : weak.distortions)
+			d.strength = 1e-30f;
+#ifdef DQ_FAST_MATVEC
+		for (bool fast : { false, true })
+#else
+		for (bool fast : { false })
+#endif
+		{
+#ifdef DQ_FAST_MATVEC
+			g_fastMatVec = fast;
+#endif
+			Logits before = RunText(model, storage, tokens, nullptr);
+			Check("weak in", Pulse::InjectCircuit(live, weak, error), error);
+			Logits wanted = RunText(model, storage, tokens, &live.sockets);
+			Pulse::EjectCircuit(live, weak.name);
+			Check("still in", Pulse::InjectStill(live, circuit, error), error);
+			Check("still", RunText(model, storage, tokens, &live.sockets) == wanted && !live.changed.empty());
+			Pulse::EjectCircuit(live, circuit.name);
+			Check("still out", live.still.empty() && RunText(model, storage, tokens, nullptr) == before);
+			printf("32 bits alone, fast %d: %s\n", fast, wanted == before ? "the same numbers" : "other numbers");
+		}
+#ifdef DQ_FAST_MATVEC
+		g_fastMatVec = false;
+#endif
+	}
+
 	// What is not of this model does not go in, and nothing changes.
 	{
 		uint32_t linear = 0;

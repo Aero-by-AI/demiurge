@@ -26,6 +26,7 @@ from directions import write_bits
 
 base, Node = pulse.base, pulse.Node
 MAX_WORDS = 100000
+MAX_PUSH = 3                                                            # the one of Remove and Route; chosen, not measured
 THINK, THOUGHT = '<think>', '</think>'
 RULE_WORDS = ('Push', 'Skip', 'EndThinking', 'EndAnswer')               # only in a rule
 STEADY_WORDS = ('Prove', 'Between', 'Keep', 'Remove', 'Reinforce', 'Route')      # never in a rule
@@ -176,20 +177,25 @@ class Runner(pulse.Runner):
                 self.refuse_proof(proof['node'])
             self.plan['circuits'].append({'name': node.name, 'line': node.line, 'between': c['between'], 'layers': [], 'always': [], 'keep': [k[:2] for k in c['keep']], 'proofs': []})
         proved = {p for proof in self.plan['circuits'][-1]['proofs'] for p, _ in proof['actions']}
+        always = {p for p, _ in self.plan['circuits'][-1]['always']}
         for rule in self.rules:
             for p, (_, where) in rule['scales'].items():
                 if p in proved:
                     self.fail(where, f'{pulse._write_piece(p)} is also changed At(LastWord), and its proof would not count this rule', 'use one of the two')
+                if p in always:
+                    self.fail(where, f'{pulse._write_piece(p)} is also changed At(Always), and the two strengths would multiply', 'use one of the two')
+        if self.rules:
+            self.ask_keep(node, self.plan['circuits'][-1]['keep'])
         self.plan['circuits'][-1]['rules'] = self.rules
 
     def refuse_proof(self, node):
         self.fail(node, 'a proof is only of what changes At(LastWord)', 'use Keep to see what else a rule changes')
 
-    def f_Prove(self, node, pieces, draws, questions=()):
+    def f_Prove(self, node, pieces, draws, questions=(), target=None):
         for rule in self.rules:
             if any(p in rule['scales'] for p in pieces):
                 self.refuse_proof(node)
-        super().f_Prove(node, pieces, draws, questions)
+        super().f_Prove(node, pieces, draws, questions, target)
 
     def v_call(self, node):
         if self.rule and node.name in STEADY_WORDS:
@@ -217,6 +223,14 @@ class Runner(pulse.Runner):
         if not (rule['scales'] or rule['pushes'] or rule['skips'] or rule['stop']):
             self.fail(node, f'this {word} changes nothing', 'write Scale, Push, Skip, EndThinking or EndAnswer inside it')
         self.rules.append(rule)
+        self.warn_late(node, rule)
+
+    def warn_late(self, node, rule):
+        """a rule is decided after the last layer it reads; that one and the ones before it are already done in this word"""
+        read = max([x.signal[0] for x in rule['when']] + [x.signal[0] for x in _lines_of(rule) if x.signal], default=-1)
+        late = sorted({layer for layer in [p.layer for p in rule['scales']] + [p[0] for p in rule['pushes']] + rule['skips'] if layer <= read})
+        if rule['once'] and late:
+            self.warn(node, f"this rule is decided after layer {read}, so {'layer' if len(late) == 1 else 'layers'} {', '.join(map(str, late))} only {'changes' if len(late) == 1 else 'change'} in the next word")
 
     def read_times(self, node):
         times, got = node.times, {}
@@ -323,6 +337,8 @@ class Runner(pulse.Runner):
         line = self.read_strength(node.args[2], strength)
         if not line.base and not line.gain:
             self.fail(node.args[2], 'strength 0 pushes nothing')
+        if abs(line.base) + abs(line.gain) > MAX_PUSH:                  # a signal goes from -1 to 1
+            self.fail(node.args[2], f'this push reaches strength {abs(line.base) + abs(line.gain):g}, out of range', f'it goes up to {MAX_PUSH}; 1 is as large as what enters the experts of the layer')
         self.rule['pushes'].append((layer, self.direction(node, concept), line))
 
     def f_Skip(self, node, layer):

@@ -4,9 +4,11 @@
 // The rules run on the fast blocks of the engine (RunBlock), by the calls it already makes at each layer: the same words as StepRules.
 
 #include <fstream>
+#include <map>
 
 #include "../../direct_query/src/ModelMark.h"
 #include "../../direct_query/src/Predict.h"
+#include "Judged.h"
 #include "SignalsDemiurge.h"
 
 namespace Pulse
@@ -16,10 +18,25 @@ namespace Pulse
 		Live live;
 		LiveRules rules;
 		std::vector<std::string> names; // In the order they came in.
+		std::map<std::string, std::string> doubts; // Of each one, why it does not count as proven. Empty: it was proved in this model, as it is.
 		Sockets sockets;                // All that is plugged for one answer.
 	};
 
-	// All the circuits of the file, or none of them. mine, told: of CheckMark.
+	inline std::string GetModelName(const Model& model) { return model.file.shards.empty() ? "" : std::filesystem::path(model.file.shards[0].path).filename().string(); }
+
+	// The other circuits that also change what this one reads in some layer: one may give back part of what the other took out.
+	inline std::vector<std::string> ListSharing(const Live& live, const std::string& name)
+	{
+		std::vector<std::string> sharing;
+		auto reads = [](const Distortion& a, const Distortion& b) { return a.layer == b.layer && a.read.empty() && b.read.empty() && (a.matrix == b.matrix || a.matrix == MATRIX_ALL || b.matrix == MATRIX_ALL); };
+		for (const Circuit& mine : live.circuits)
+			for (const Circuit& its : live.circuits)
+				if (mine.name == name && its.name != name && std::any_of(mine.distortions.begin(), mine.distortions.end(), [&](const Distortion& a) { return std::any_of(its.distortions.begin(), its.distortions.end(), [&](const Distortion& b) { return reads(a, b); }); }))
+					sharing.push_back(its.name);
+		return sharing;
+	}
+
+	// All the circuits of the file, or none of them. One without a proof goes in too, and `doubts` says it. mine, told: of CheckMark.
 	inline bool InjectFile(ChatCircuits& chat, const std::string& file, const ModelMark* mine, std::string& told, std::string& error)
 	{
 		error.clear();
@@ -39,11 +56,13 @@ namespace Pulse
 			return false;
 		}
 		size_t before = chat.names.size();
+		const std::vector<Judged> judged = ReadJudged(file);
 		for (const RuledCircuit& ruled : read)
 		{
 			if (InjectRuled(chat.live, chat.rules, ruled, error))
 			{
 				chat.names.push_back(ruled.circuit.name);
+				chat.doubts[ruled.circuit.name] = FindDoubt(judged, ruled, GetModelName(*chat.live.model));
 				continue;
 			}
 			for (; chat.names.size() > before; chat.names.pop_back())

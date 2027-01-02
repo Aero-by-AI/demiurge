@@ -1,6 +1,6 @@
 """Answers like the engine, with no model, and holds the panel to its rules. It writes where the linear memory in use came from. fake_engine.py MODEL CONTEXT, with FAKE=folder"""
 import json, os, pathlib, sys
-D = pathlib.Path(os.environ["FAKE"]); held, ssm, kept, away, mark = [], "empty", None, None, None; SYMBOLS = list(range(32, 64))
+D = pathlib.Path(os.environ["FAKE"]); held, ssm, kept, away, mark = [], "empty", None, None, None; SYMBOLS = list(range(32, 64)); inside = []
 def say(**k): print(json.dumps(k), flush=True)
 def log(*a): open(D / "orders.txt", "a").write(" ".join(map(str, a)) + "\n")
 say(event="ready")
@@ -32,6 +32,10 @@ for line in sys.stdin:
     elif o == "probe": say(event="probe")
     elif o == "probes": say(event="probes", scores=[-1.0] * (len(w) - 2))
     elif o == "stamp": log(*w); say(event="stamp", model="fake", added="old" in w[1])
+    elif o in ("pulse", "unpulse", "circuits"):  # What FILE holds is what the engine says of the circuit.
+        if o == "pulse": inside.append(dict(name=pathlib.Path(w[1]).stem, weights=1, always=0, last_word=0, rules=0, **json.loads((D / w[1]).read_text())))
+        if o == "unpulse": inside = [c for c in inside if c["name"] != w[1]]
+        say(event="circuits", circuits=inside)
     elif o == "learned": log(*w); say(event="learned", on=True, model="fake", places=3, paths=1200, bytes=2e6, reused=500, saved_seconds_estimate=4, right=10, guesses=20)
     elif o == "expert_device": device = w[1] if len(w) > 1 else "cpu"; say(event="expert_device", available=True, enabled=device == "gpu")
     else: say(event="error", error="order " + o)

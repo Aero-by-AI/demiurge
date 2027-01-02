@@ -29,10 +29,20 @@ two_words|src/Pulse.h|OpenText(engine, question, circuit.between, open|OpenText(
 one_text|src/Pulse.h|if (!proof.questions.empty() \&\& proof.questions.size() < MIN_QUESTIONS)|if (false)
 proven|src/Pulse.h|circuit.proven = all;|circuit.proven = true;
 turn_off|src/Pulse.h|TurnOff(engine);|;
+still_kept|src/Pulse.h|bool still = .*$|bool still = false;
+still_weights|src/PulseDemiurge.h|if (circuit.name != live.still)|if (true)
+still_out|src/PulseDemiurge.h|			live.still.clear();|			;
+judged_sum|src/Judged.h|judged.model == model \&\& judged.sum == sum|judged.model == model
+judged_model|src/Judged.h|judged.model == model \&\& judged.sum == sum|judged.sum == sum
+judged_draws|src/Judged.h|!asWritten \&\& DrawCount(proof) != proof.draws|false
+judged_whole|src/Judged.h|return in \&\& in.peek() == .*$|return true;
+judged_twice|src/Judged.h|bool mine = .*$|bool mine = false;
+chat_doubt|src/PulseChat.h|chat.doubts\[ruled.circuit.name\] = .*$|;
+chat_sharing|src/PulseChat.h|its.name != name|its.name == name
 size_one|src/Pulse.h|value = (float)(value / std::sqrt(size));|;
 bits|src/Pulse.h|(uint32_t)digit;|(uint32_t)digit ^ 1;
 loose|src/Pulse.h|if (!circuit.loose.empty())|if (false)
-chance|src/Pulse.h|report.needed / (proof.draws + 1)|report.needed / proof.draws
+chance|src/Pulse.h|report.needed / (DrawCount(proof) + 1)|report.needed / DrawCount(proof)
 repeat|src/Pulse.h|return IsSameGroup(drawn, other);|return false \&\& IsSameGroup(drawn, other);
 energy|src/Pulse.h|std::sqrt(energy) / push|energy / push
 read|src/Pulse.h|words >> action.strength;|words >> action.strength, action.strength *= 0.5f;
@@ -78,22 +88,28 @@ chat_all|chat/dq_chat.cpp|PlugAnswer(circuits, sockets, (uint32_t)tokens.size() 
 M
 	try() {
 		IFS='|' read -r n f a b <<< "$1"; d=$B/m_$n/pulse_language; mkdir -p $d; cp -r src tests tools compiler chat $d/
-		ln -sfn $HERE/../direct_query $B/m_$n/direct_query; ln -sfn $HERE/../answer_trace $B/m_$n/answer_trace; ln -sfn $HERE/../direct_query_fast $B/m_$n/direct_query_fast
+		# Copies of what is compiled, and links for the rest: a file reached through a link takes its neighbours from the original folder.
+		ln -sfn $HERE/../demiurge_kit $B/m_$n/demiurge_kit  # The tokenizer is there.
+		for k in direct_query answer_trace direct_query_fast; do
+			mkdir -p $B/m_$n/$k
+			for x in $HERE/../$k/*; do case $x in */src|*/tools|*.h) cp -r $x $B/m_$n/$k/;; *) ln -sfn $x $B/m_$n/$k/;; esac; done
+		done
 		o=$(<$d/$f); sed -i "s~$a~$b~" $d/$f; [ "$o" = "$(<$d/$f)" ] && { echo "NOT PLANTED $n"; return; }
 		if [ $f = tools/pulse_run.cpp ] || [ $f = compiler/pulse_front.py ]; then
 			mkdir -p $d/b; ln -sfn $B/dq_knock $d/b/dq_knock
-			g++ ${F/-O2/-O1} $d/tools/pulse_run.cpp -o $d/b/pulse_run 2> $d/e || { echo "NOT BUILT $n: $(grep -m1 error $d/e)"; return; }
+			g++ ${F/-O2/-O1} $d/tools/pulse_run.cpp -o $d/b/pulse_run 2> $d/e && g++ ${F/-O2/-O1} -DPULSE_LEAST_DRAWS=5 $d/tools/pulse_run.cpp -o $d/b/pulse_run5 2> $d/e || { echo "NOT BUILT $n: $(grep -m1 error $d/e)"; return; }
 			timeout 100 python3 $d/tests/test_rules_run.py $d/b $T > $d/out 2>&1 < /dev/null && timeout 100 python3 $d/tests/test_whole_way.py $d/b $T > $d/out 2>&1 < /dev/null \
 				&& echo "NOT SEEN $n" || echo "seen $n: $(grep -m1 -E 'FAIL|rror' $d/out | cut -c1-80)"
-		elif [ $f = src/PulseChat.h ] || [ $f = chat/dq_chat.cpp ]; then
-			mkdir -p $d/b; ln -sfn $B/pulse_run $d/b/pulse_run
+		elif [ $f = src/PulseChat.h ] || [ $f = src/Judged.h ] || [ $f = chat/dq_chat.cpp ]; then
+			mkdir -p $d/b; if [ $f = src/Judged.h ]; then g++ ${F/-O2/-O1} $d/tools/pulse_run.cpp -o $d/b/pulse_run 2> $d/e || { echo "NOT BUILT $n"; return; }; else ln -sfn $B/pulse_run $d/b/pulse_run; fi
 			g++ ${F/-O2/-O1} $d/chat/dq_chat.cpp -o $d/b/dq_chat 2> $d/e || { echo "NOT BUILT $n: $(grep -m1 error $d/e)"; return; }
+			if [ $f = src/Judged.h ]; then g++ ${F/-O2/-O1} $d/tests/test_judged.cpp -o $d/j 2> $d/e || { echo "NOT BUILT $n"; return; }; timeout 30 $d/j $d/files > $d/out 2>&1 < /dev/null || { echo "seen $n: $(grep -m1 FAIL $d/out | cut -c1-80)"; return; }; fi
 			timeout 60 python3 $d/tests/test_chat.py $d/b $T > $d/out 2>&1 < /dev/null && echo "NOT SEEN $n" || echo "seen $n: $(grep -m1 -E 'FAIL|rror' $d/out | cut -c1-80)"
 		elif [ $f = src/Pulse.h ]; then
 			g++ ${F/-O2/-O1} $d/tests/test_proof.cpp -o $d/t 2> $d/e || { echo "NOT BUILT $n: $(grep -m1 error $d/e)"; return; }
 			timeout 30 $d/t $B/circuits/*.circuit > $d/out 2>&1 < /dev/null && echo "NOT SEEN $n" || echo "seen $n: $(grep -m1 FAIL $d/out)"
 		else
-			g++ ${F/-O2/-O1} $d/tests/test_engine.cpp -o $d/t 2> $d/e || { echo "NOT BUILT $n: $(grep -m1 error $d/e)"; return; }
+			g++ ${F/-O2/-O1} -DPULSE_LEAST_DRAWS=5 $d/tests/test_engine.cpp -o $d/t 2> $d/e || { echo "NOT BUILT $n: $(grep -m1 error $d/e)"; return; }
 			g++ ${F/-O2/-O1} $d/tests/test_live.cpp -o $d/l 2> $d/e || { echo "NOT BUILT $n: $(grep -m1 error $d/e)"; return; }
 			c=0; for m in fused3 split_ties; do timeout 60 $d/l $(file $m) $T/$m.tokens.txt decode || c=$?; [ $c = 0 ] || break; timeout 60 $d/t $(file $m) $T/$m.tokens.txt decode || c=$?; done > $d/out 2>&1 < /dev/null
 			[ $c != 0 ] && echo "seen $n: $(grep -m1 FAIL $d/out || tail -1 $d/out)" || echo "NOT SEEN $n"
@@ -104,10 +120,11 @@ fi
 rm -rf $B; mkdir -p $B/out
 python3 tests/test_language.py $B/circuits < /dev/null > $B/out/language 2>&1; echo "$? language" >> $B/out/all
 build() { turn; g++ $F $1 -o $B/$2 2> $B/$2.e || echo "FAIL build $2" & }
-build tests/test_proof.cpp test_proof; build tests/test_engine.cpp test_engine; build tests/test_live.cpp test_live; build tools/pulse_run.cpp pulse_run; build chat/dq_chat.cpp dq_chat; build ../answer_trace/tools/dq_knock.cpp dq_knock; wait
+build tests/test_proof.cpp test_proof; build "-DPULSE_LEAST_DRAWS=5 tests/test_engine.cpp" test_engine; build "-DPULSE_LEAST_DRAWS=5 tools/pulse_run.cpp" pulse_run5; build tests/test_judged.cpp test_judged; build tests/test_live.cpp test_live; build tools/pulse_run.cpp pulse_run; build chat/dq_chat.cpp dq_chat; build ../answer_trace/tools/dq_knock.cpp dq_knock; wait
 grep -hE 'error|warning' $B/*.e | sort -u | head -20 | cut -c1-260
 one() { n=$1; shift; turn; (timeout 170 "$@" > $B/out/$n 2>&1 < /dev/null; echo "$? $n" >> $B/out/all) & }
 one proof $B/test_proof ../demiurge_kit/circuits/*.circuit $(ls $B/circuits/*.circuit 2>/dev/null)
+one judged $B/test_judged $B/judged_files
 for m in fused3 split_ties allq8 no_ple; do for s in float32 decode; do one engine.$m.$s $B/test_engine $(file $m) $T/$m.tokens.txt $s; one live.$m.$s $B/test_live $(file $m) $T/$m.tokens.txt $s; done; done; wait
 one chat python3 tests/test_chat.py $B $T; one memory python3 tests/test_memory.py $B $T; for t in fire inject; do one memory_$t python3 ../direct_query/tests/test_chat_$t.py $B/dq_chat $T; done; one weights python3 tests/test_weights.py run $B $T; one whole_way python3 tests/test_whole_way.py $B $T; one rules_run python3 tests/test_rules_run.py $B $T; wait
 # Pieces taken by chance, all the models together: enough judged, and no more than 1 in 6 held.

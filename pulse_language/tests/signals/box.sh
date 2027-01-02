@@ -25,7 +25,7 @@ for line in open(plan, encoding='utf-8').read().splitlines():
     top = f'{folder}/{name}'
     for part in ('src', 'compiler', 'tests/signals'):
         shutil.copytree(f'{root}/pulse_language/{part}', f'{top}/pulse_language/{part}', ignore=shutil.ignore_patterns('build', '__pycache__'))
-    for other in ('direct_query', 'answer_trace', 'direct_query_fast'):
+    for other in ('direct_query', 'answer_trace', 'direct_query_fast', 'demiurge_kit'):
         os.symlink(f'{root}/{other}', f'{top}/{other}')
     text = open(f'{top}/pulse_language/{path}', encoding='utf-8').read()
     if there not in text:
@@ -39,7 +39,7 @@ try() {
 	g++ $F test_rules.cpp -o r > r.out 2>&1 || { echo "$1 DOES NOT COMPILE $(grep -m1 error r.out)"; return; }
 	timeout 60 ./r > r.out 2>&1 < /dev/null || { echo "$1 caught rules"; return; }
 	g++ $F test_engine_rules.cpp -o e > e.out 2>&1 || { echo "$1 DOES NOT COMPILE $(grep -m1 error e.out)"; return; }
-	for m in fused3 no_ple; do timeout 80 ./e $(file $m) $T/$m.tokens.txt float32 $B/$m.circuit > e.out 2>&1 < /dev/null || { echo "$1 caught engine: $(grep -m1 FAIL e.out | cut -c1-60)"; return; }; done
+	for w in 'fused3 float32' 'no_ple float32' 'fused3 decode'; do set -- $1 $w; m=$2; timeout 80 ./e $(file $m) $T/$m.tokens.txt $3 $B/$m.circuit > e.out 2>&1 < /dev/null || { echo "$1 caught engine: $(grep -m1 FAIL e.out | cut -c1-60)"; return; }; done
 	echo "$1 ESCAPED"
 }
 while IFS=$'\t' read -r name path _; do try $name $path & turn; done < mutants.txt; wait

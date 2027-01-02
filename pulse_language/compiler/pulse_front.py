@@ -10,7 +10,9 @@
 
 In a circuit, Remove, Reinforce and Route distort the weights while it is in, and At(Always) changes the pieces in every word.
 
-The parser and type checker live in pulse_base. Pulse extends them with circuits."""
+The parser and type checker live in pulse_base. Pulse extends them with circuits. A piece changed without a proof does not compile, and
+neither does a circuit that stays (weights, At(Always), rules) without a Keep."""
+import math
 import struct
 from collections import namedtuple
 
@@ -21,6 +23,7 @@ WEIGHT_WORDS = ('Answer', 'Protect', 'Expect', 'ExpectFewer', 'ExpectMore')
 CIRCUIT_WORDS = ('Route', 'Scale', 'Prove', 'Between', 'Keep')
 MIN_DRAWS, MAX_DRAWS = 5, 1000
 MIN_QUESTIONS, MAX_KEPT_WORDS = 4, 200
+MAX_DUAL = 10                                                           # chosen, not measured: two directions over 0.995 alike are refused
 
 
 SourceError, Node = base.SourceError, base.Node
@@ -34,8 +37,8 @@ base.BUILT_IN.update({
     'Shared': ('Piece', [('Layer', 'layer')], 1),
     'Scale': ('void', [('Group', 'pieces'), ('float', 'strength')], 2),
     'Route': ('void', [('Layer', 'layer'), ('Concept', 'from'), ('Concept', 'to'), ('float', 'strength')], 3),
-    'Random': ('Control', [('int', 'draws')], 1),
-    'Prove': ('void', [('Group', 'pieces'), ('Control', 'against'), ('Samples', 'questions')], 2),
+    'Random': ('Control', [('int', 'draws'), ('int', 'attempts')], 1),
+    'Prove': ('void', [('Group', 'pieces'), ('Control', 'against'), ('Samples', 'questions'), ('Text', 'target')], 2),
     'Between': ('void', [('Text', 'word'), ('Text', 'other')], 2),
     'Keep': ('void', [('Samples', 'questions'), ('int', 'words')], 1),
 })
@@ -43,6 +46,14 @@ base.BUILT_IN.update({
 
 def _write_piece(p):
     return f'Shared({p.layer})' if p.kind == 'shared' else f'{p.kind.capitalize()}({p.layer}, {p.index})'
+
+
+def _same_line(a, b):
+    """do two concepts, {name: weight}, always give the same direction, or one and its opposite?"""
+    if a.keys() != b.keys() or not a:
+        return False
+    name = max(a, key=lambda n: abs(a[n]))
+    return all(math.isclose(a[n] * b[name], b[n] * a[name], rel_tol=1e-9, abs_tol=1e-12) for n in a)
 
 
 def _extend(name):
@@ -129,6 +140,11 @@ class Checker(base._Checker):
 
     def fit(self, node, wanted, where, braces=False):
         """one Piece is accepted where a Group goes"""
+        if where == "'questions' of Prove" and node.kind != 'braces':
+            t = self.get_type(node)
+            if t not in (None, 'Text', 'Samples'):
+                self.note(node, f'{where} expected Samples or Text but found {t}')
+            return
         if wanted != 'Group' or node.kind == 'braces':
             return super().fit(node, wanted, where, braces)
         t = self.get_type(node)
@@ -188,9 +204,19 @@ class Runner(base._Runner):
             for q, _, where in self.circuit['keep']:
                 if q in proof['questions']:
                     self.fail(where, f"'{q}' is also a question of the proof on line {proof['node'].line}", 'keep the answers of other questions')
+        if self.circuit['layers'] or self.circuit['always']:
+            self.ask_keep(node, self.circuit['keep'])
         self.plan['circuits'].append({'name': node.name, 'line': node.line, 'between': self.circuit['between'], 'layers': self.circuit['layers'], 'always': [(p, s) for p, (s, _) in self.circuit['always'].items()], 'keep': [k[:2] for k in self.circuit['keep']], 'proofs': [
-            {'name': f['name'], 'draws': f['draws'], 'questions': f['questions'], 'actions': [(p, changes[p][0]) for p in f['pieces']]} for f in self.circuit['proofs']]})
+            {'name': f['name'], 'draws': f['draws'], 'questions': f['questions'], **({'target': f['target'], 'line': f['node'].line} if f['target'] is not None else {}), 'actions': [(p, changes[p][0]) for p in f['pieces']]} for f in self.circuit['proofs']]})
         self.circuit = None
+
+    def ask_keep(self, node, keep):
+        """what stays in every word has no draws to face, so at least the answers of other questions are compared"""
+        if not keep:
+            self.fail(node, f"the circuit '{node.name}' acts beyond the last word and has no Keep", 'write Keep({ "a question whose answer has to stay" }, 24);')
+
+    def warn(self, node, text):
+        self.plan.setdefault('warnings', []).append((node.line, text))
 
     def c_moment(self, node):
         if not self.circuit:
@@ -241,10 +267,14 @@ class Runner(base._Runner):
 
     f_Head = f_Expert = f_Shared = piece
 
-    def f_Random(self, node, draws):
+    def f_Random(self, node, draws, attempts=None):
         if not MIN_DRAWS <= draws <= MAX_DRAWS:
             self.fail(node, f'Random takes from {MIN_DRAWS} to {MAX_DRAWS} draws, not {draws}', 'more draws, less room for luck: 1 in draws + 1')
-        return draws
+        if attempts is None:
+            return draws  # preserve old circuit files, including Random(5)
+        if not 1 <= attempts <= (MAX_DRAWS + 1) // 20:
+            self.fail(node.args[1], f'Random takes from 1 to {(MAX_DRAWS + 1) // 20} attempts, not {attempts}')
+        return max(draws, 20 * attempts - 1)
 
     def f_Scale(self, node, pieces, strength):
         if not self.moment:
@@ -269,6 +299,10 @@ class Runner(base._Runner):
             return super().distort(node, layer, concept, strength, side)
         if self.moment:
             self.fail(node, f'{node.name} goes outside At', 'it changes the weights, in every word while the circuit is in')
+        if node.name != 'Route':
+            for o in self.circuit['layers']:
+                if o['layer'] == layer and not o.get('to') and _same_line(o['concept'], concept):
+                    self.fail(node, f"layer {layer} already changes this concept on line {o['line']}", 'Remove and Reinforce take it once in each layer: put the two strengths in one')
         whole, self.plan['layers'] = self.plan['layers'], []
         try:
             super().distort(node, layer, concept, strength, side)       # the same rules and the same messages
@@ -284,20 +318,32 @@ class Runner(base._Runner):
             self.fail(node.args[2], 'a route needs two different concepts', 'to make one stronger, write Reinforce')
         if not 0 < strength <= 3:
             self.fail(node.args[3], f'strength {strength:g} is out of range', 'it goes from above 0 to 3; for the opposite side, route to -1.0f * the concept')
+        here = [o for o in self.circuit['layers'] if o['layer'] == layer] if self.circuit else []
+        for o in here[::-1]:
+            if o.get('to'):
+                if o['to'].keys() & start.keys():                       # this Route may have put something there again
+                    break
+                continue
+            if o['strength'] == 1 and _same_line(o['concept'], start):
+                self.fail(node, f"line {o['line']} already took this concept out of layer {layer}: nothing is left to carry", 'write the Route first and the Remove after it')
         self.distort(node, layer, start, strength, 1)
         self.circuit['layers'][-1]['to'] = dict(to)
 
-    def f_Prove(self, node, pieces, draws, questions=()):
+    def f_Prove(self, node, pieces, draws, questions=(), target=None):
         if self.moment:
             self.fail(node, 'Prove goes outside At')
         if not pieces:
             self.fail(node.args[0], 'this Group is empty')
-        if len(node.args) > 2:
+        if isinstance(questions, str):
+            if target is not None:
+                self.fail(node.args[2], 'give the questions as Samples before the target')
+            target, questions = questions, ()
+        elif len(node.args) > 2:
             questions = self.different(node.args[2], questions)
             if len(questions) < MIN_QUESTIONS:
                 self.fail(node.args[2], f'a proof over questions needs at least {MIN_QUESTIONS}, not {len(questions)}', 'with one text only, leave them out and give the text to pulse_run')
         name = node.args[0].name if node.args[0].kind == 'name' else 'group'
-        self.circuit['proofs'].append({'name': name, 'draws': draws, 'pieces': pieces, 'questions': questions, 'node': node})
+        self.circuit['proofs'].append({'name': name, 'draws': draws, 'pieces': pieces, 'questions': questions, 'target': target, 'node': node})
 
     def f_Between(self, node, word, other):
         if self.moment:
@@ -338,11 +384,56 @@ def check_program(source, context=None):
 
 def needs_words(plan):
     """does the compiled file depend on the vocabulary of a model?"""
-    return any(c['between'] or c['keep'] or any(p['questions'] for p in c['proofs']) for c in plan['circuits'])
+    return any(c['between'] or c['keep'] or any(p['questions'] or 'target' in p for p in c['proofs']) for c in plan['circuits'])
 
 
 def needs_directions(plan):
     return any(c['layers'] for c in plan['circuits'])
+
+
+def _dot(a, b):
+    return math.fsum(x * y for x, y in zip(a, b))
+
+
+def _find_duals(sides):
+    """for unit directions, the vectors that give 1 along their own and 0 along each of the others; None if they are almost made of each other"""
+    n = len(sides)
+    rows = [[_dot(a, b) for b in sides] + [float(i == j) for j in range(n)] for i, a in enumerate(sides)]
+    for i in range(n):
+        best = max(range(i, n), key=lambda r: abs(rows[r][i]))
+        rows[i], rows[best] = rows[best], rows[i]
+        if abs(rows[i][i]) < 1e-9:
+            return None
+        rows[i] = [v / rows[i][i] for v in rows[i]]
+        rows = [r if k == i else [v - r[i] * p for v, p in zip(r, rows[i])] for k, r in enumerate(rows)]
+    duals = [[_dot(r[n:], column) for column in zip(*sides)] for r in rows]
+    return duals if all(math.hypot(*d) <= MAX_DUAL for d in duals) else None
+
+
+def _write_layers(layers, directions):
+    """the lines of Remove, Reinforce and Route. One after the other, two removals of a layer would spoil each other: the second gives back part
+    of what the first took. So, when there are several, each one reads its direction and writes along its dual, which the others do not see:
+    W = W - strength * dual (direction^T W). It is a `route` of the file, and any order gives the same."""
+    made = []
+    for o in layers:
+        try:
+            made.append([directions.mix(x, o['layer']) for x in (o.get('to'), o['concept']) if x])
+        except ValueError as e:
+            raise SourceError(o['line'], 1, str(e))
+    strengths = [o['strength'] for o in layers]
+    for layer in dict.fromkeys(o['layer'] for o in layers):
+        at = [i for i, o in enumerate(layers) if o['layer'] == layer and not o.get('to')]
+        if len(at) < 2:
+            continue
+        duals = _find_duals([made[i][0] for i in at])
+        if not duals:
+            raise SourceError(layers[at[-1]]['line'], 1, f'the directions that change in layer {layer} are almost the same one', f"leave out one of the lines {', '.join(str(layers[i]['line']) for i in at)}")
+        for i, dual in zip(at, duals):
+            size = math.hypot(*dual)
+            made[i] = [[-math.copysign(1, strengths[i]) * v / size for v in dual], made[i][0]]
+            strengths[i] = abs(strengths[i]) * size
+    return [f"{'route' if len(sides) > 1 else 'remove'} {o['layer']} all {struct.unpack('<f', struct.pack('<f', strength))[0]:.9g} 1 {' '.join(map(write_bits, sides))}"
+            for o, sides, strength in zip(layers, made, strengths)]
 
 
 def write_circuits(plan, words=None, directions=None):
@@ -362,14 +453,14 @@ def write_circuits(plan, words=None, directions=None):
             lines.append(f'stop {words.stop}')
         for p, strength in c['always']:
             lines.append(f"always {p.kind} {p.layer}{'' if p.kind == 'shared' else f' {p.index}'} {strength:.9g}")
-        for o in c['layers']:
-            try:
-                sides = [directions.mix(x, o['layer']) for x in (o.get('to'), o['concept']) if x]
-            except ValueError as e:
-                raise SourceError(o['line'], 1, str(e))
-            lines.append(f"{'route' if len(sides) > 1 else 'remove'} {o['layer']} all {struct.unpack('<f', struct.pack('<f', o['strength']))[0]:.9g} 1 {' '.join(map(write_bits, sides))}")
+        lines += _write_layers(c['layers'], directions)
         for proof in c['proofs']:
             lines.append(f"prove {proof['name']} {proof['draws']}")
+            if 'target' in proof:
+                cut = words.cut(proof['target'])
+                if len(cut) != 1:
+                    raise SourceError(proof['line'], 1, f'Prove needs one target token, got {len(cut)}')
+                lines.append(f'target {cut[0]}')
             for p, strength in proof['actions']:
                 lines.append(f"last_word {p.kind} {p.layer}{'' if p.kind == 'shared' else f' {p.index}'} {strength:.9g}")
             lines += [' '.join(map(str, ['question', *words.ask(q)])) for q in proof['questions']]
