@@ -17,11 +17,9 @@ pre{background:#0d0f12;border:1px solid var(--line);border-radius:8px;padding:12
 .wide{overflow-x:auto}table{border-collapse:collapse;margin:0 0 10px}td,th{border:1px solid var(--line);padding:5px 10px;text-align:left}hr{border:0;border-top:1px solid var(--line)}
 #empty{color:var(--soft);text-align:center;margin-top:18vh}
 .tool{border:1px solid var(--line);border-left:3px solid #d9a441;border-radius:8px;padding:10px 14px;background:#191c21;overflow-wrap:anywhere}
-.tool.sister{border-left-color:#58c08a}.tool.wrong{border-left-color:#ff9c8f}
-.tool .who{font-size:13px;color:var(--soft);text-transform:uppercase;letter-spacing:.04em;margin:0 0 6px}.tool .who b{color:var(--text)}
-.tool .asked{white-space:pre-wrap;margin:0 0 12px}.tool .said>:first-child{margin-top:0}.tool .said>:last-child{margin-bottom:0}
-.tool dl{margin:0 0 8px;display:grid;grid-template-columns:auto 1fr;gap:2px 12px;font-size:14px}.tool dt{color:var(--soft)}.tool dd{margin:0;white-space:pre-wrap}
-.tool pre{margin:6px 0 0;max-height:320px;overflow:auto;white-space:pre-wrap}.tool summary{cursor:pointer;color:var(--soft);font-size:14px}
+.tool.wrong{border-left-color:#ff9c8f}
+.tool .who{font-size:13px;color:var(--soft);text-transform:uppercase;letter-spacing:.04em;margin:0 0 6px}
+.tool .said>:first-child{margin-top:0}.tool .said>:last-child{margin-bottom:0}
 .bar b{align-self:center;min-width:86px;color:var(--soft);font-weight:400;font-size:14px}.bar{display:flex;flex-wrap:wrap;gap:8px;padding:10px 20px;background:var(--side);border-bottom:1px solid var(--line)}.row{display:flex;flex-wrap:wrap;gap:8px}.row i{align-self:center;color:var(--soft);font-size:14px}.bar .on{border-color:var(--act);color:var(--act)}.bar .on:disabled{opacity:1}#count{align-self:center;color:var(--soft);font-size:14px}#count:empty{display:none}
 #make{max-width:none;margin:0;padding:12px 20px;background:var(--side);border-bottom:1px solid var(--line);flex-wrap:wrap}#make[hidden]{display:none}#name{font:inherit;color:var(--text);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px 12px;min-width:220px}#body{min-width:min(100%,320px)}
 #where{max-width:none;margin:0;padding:12px 20px;background:var(--side);border-bottom:1px solid var(--line)}#where[hidden]{display:none}#path{flex:1;font:inherit;color:var(--text);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px 12px}
@@ -74,23 +72,14 @@ function info(m, last) {
   const speed = m.seconds && m.tokens > 1 ? ` (${num((m.tokens - 1) / m.seconds)} per second)` : '', why = m.reason === 'cancel' ? ' · stopped by you' : m.reason === 'limit' ? ' · cut at the size limit' : '';
   return `<div class="info">${m.tokens} tokens in ${num(m.seconds)} s${speed} · message read in ${num(m.read_seconds)} s${why}${m.gpu_matrices ? ` · ${m.gpu_matrices.toLocaleString('en-US')} products of experts on the GPU` : ''}</div>`;
 }
-const NAMES = {olhar_estado: 'looked at the state of its sister', listar_pecas: 'listed pieces', ler_peca: 'read a piece', mudar_peca: 'changed a piece of its sister', desfazer: 'undid the last change', restaurar: 'gave its sister the original back', ver_painel: 'looked at what the laboratory shows', abrir_vista: 'opened a view of the laboratory'};
-function tool(m) {  // What the model did with a tool, and what came back.
-  const time = m.seconds != null ? ` · ${num(m.seconds)} s` : '', wait = m.running ? '<div class="info">Waiting for the answer…</div>' : '';
-  if (!m.name) return `<p class="who">Notice</p><div class="said">${safe(m.text)}</div>`;
-  if (m.name === 'perguntar_irma' && !m.wrong) {
-    const said = m.text.replace(/^Answer \([^)]*\): ?/, '');
-    return `<p class="who"><b>The model</b> asked its sister</p><div class="asked">${safe(m.args.texto || '')}</div>` + (m.running ? wait : `<p class="who"><b>Sister</b> (Qwen4 on the graphics card) answered${time}</p><div class="said">${draw(said)}</div>`);
-  }
-  const args = Object.entries(m.args || {}).map(([k, v]) => `<dt>${safe(k)}</dt><dd>${safe(String(v))}</dd>`).join('');
-  const body = m.running ? wait : m.text.length > 700 ? `<details><summary>${m.wrong ? 'It did not work' : 'What came back'} (${m.text.length.toLocaleString('en-US')} characters)${time}</summary><pre><code>${safe(m.text)}</code></pre></details>` : `<p class="who">${m.wrong ? 'It did not work' : 'What came back'}${time}</p><pre><code>${safe(m.text)}</code></pre>`;
-  return `<p class="who"><b>The model</b> ${NAMES[m.name] || 'called ' + safe(m.name)} <code>${safe(m.name)}</code></p>` + (args ? `<dl>${args}</dl>` : '') + body;
+function tool(m) {  // A notice of the panel.
+  return `<p class="who">Notice</p><div class="said">${safe(m.text)}</div>`;
 }
 function show() {
   const main = document.querySelector('main'), low = main.scrollHeight - main.scrollTop - main.clientHeight < 60, list = $('list'), n = now.messages.length;
   if (!n) list.innerHTML = '<div id="empty">Talk to the model and press Sleep: the conversation becomes a circuit. When you press Wake up, the circuit fires once and the model remembers.</div>';
   else { $('empty')?.remove(); while (list.children.length > n) list.lastChild.remove();
-    now.messages.forEach((m, i) => { let e = list.children[i]; if (!e) list.append(e = document.createElement('div')); e.className = m.role === 'tool' ? 'tool' + (m.wrong ? ' wrong' : m.name === 'perguntar_irma' ? ' sister' : '') : m.role;
+    now.messages.forEach((m, i) => { let e = list.children[i]; if (!e) list.append(e = document.createElement('div')); e.className = m.role === 'tool' ? 'tool' + (m.wrong ? ' wrong' : '') : m.role;
       const html = m.role === 'user' ? safe(m.text) + (m.calculated ? `<div class="info">Already calculated: ${safe(m.calculated)}</div>` : '') : m.role === 'tool' ? tool(m) : draw(m.text) + info(m, i === n - 1); if (e.shown !== html) { e.innerHTML = html; e.shown = html; } }); }
   if (low || sent) main.scrollTop = main.scrollHeight; sent = false;
   const busy = now.state === 'reading' || now.state === 'writing' || now.state === 'tool';

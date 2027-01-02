@@ -16,7 +16,7 @@ if [ "$1" != mutants ]; then
 fi
 [ "$1" = mutants ] || { [ ! -e $B/failed ]; exit; }
 # Each planted error, in a copy of its own, has to be seen by some test. NAME <tab> FILE <tab> WHAT IS THERE <tab> WHAT GOES IN ITS PLACE
-M=$B/m; rm -rf $M; mkdir -p $M; ln -s $ROOT/../tabs.py $M/tabs.py
+M=$B/m; rm -rf $M; mkdir -p $M
 python3 - $ROOT $M mutants.txt <<'P' || exit 1
 import os, shutil, sys
 root, folder, plan = sys.argv[1:]

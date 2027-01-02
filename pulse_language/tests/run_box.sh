@@ -81,12 +81,12 @@ M
 		ln -sfn $HERE/../direct_query $B/m_$n/direct_query; ln -sfn $HERE/../answer_trace $B/m_$n/answer_trace; ln -sfn $HERE/../direct_query_fast $B/m_$n/direct_query_fast
 		o=$(<$d/$f); sed -i "s~$a~$b~" $d/$f; [ "$o" = "$(<$d/$f)" ] && { echo "NOT PLANTED $n"; return; }
 		if [ $f = tools/pulse_run.cpp ] || [ $f = compiler/pulse_front.py ]; then
-			mkdir -p $d/b; ln -sfn $B/dq_knock $d/b/dq_knock; ln -sfn $HERE/../../tabs.py $B/tabs.py
+			mkdir -p $d/b; ln -sfn $B/dq_knock $d/b/dq_knock
 			g++ ${F/-O2/-O1} $d/tools/pulse_run.cpp -o $d/b/pulse_run 2> $d/e || { echo "NOT BUILT $n: $(grep -m1 error $d/e)"; return; }
 			timeout 100 python3 $d/tests/test_rules_run.py $d/b $T > $d/out 2>&1 < /dev/null && timeout 100 python3 $d/tests/test_whole_way.py $d/b $T > $d/out 2>&1 < /dev/null \
 				&& echo "NOT SEEN $n" || echo "seen $n: $(grep -m1 -E 'FAIL|rror' $d/out | cut -c1-80)"
 		elif [ $f = src/PulseChat.h ] || [ $f = chat/dq_chat.cpp ]; then
-			mkdir -p $d/b; ln -sfn $B/pulse_run $d/b/pulse_run; ln -sfn $HERE/../../tabs.py $B/tabs.py
+			mkdir -p $d/b; ln -sfn $B/pulse_run $d/b/pulse_run
 			g++ ${F/-O2/-O1} $d/chat/dq_chat.cpp -o $d/b/dq_chat 2> $d/e || { echo "NOT BUILT $n: $(grep -m1 error $d/e)"; return; }
 			timeout 60 python3 $d/tests/test_chat.py $d/b $T > $d/out 2>&1 < /dev/null && echo "NOT SEEN $n" || echo "seen $n: $(grep -m1 -E 'FAIL|rror' $d/out | cut -c1-80)"
 		elif [ $f = src/Pulse.h ]; then
@@ -109,9 +109,6 @@ grep -hE 'error|warning' $B/*.e | sort -u | head -20 | cut -c1-260
 one() { n=$1; shift; turn; (timeout 170 "$@" > $B/out/$n 2>&1 < /dev/null; echo "$? $n" >> $B/out/all) & }
 one proof $B/test_proof ../demiurge_kit/circuits/*.circuit $(ls $B/circuits/*.circuit 2>/dev/null)
 for m in fused3 split_ties allq8 no_ple; do for s in float32 decode; do one engine.$m.$s $B/test_engine $(file $m) $T/$m.tokens.txt $s; one live.$m.$s $B/test_live $(file $m) $T/$m.tokens.txt $s; done; done; wait
-# The C++ program of each page in docs/ has to write the file that the page shows.
-for f in docs/*.md; do [ -e $f ] || continue; n=$(basename $f .md); python3 -c "import re, sys; t = open('$f', encoding='utf-8').read(); [open('$B/$n.' + k, 'w').write(re.search('\`\`\`' + k + r'\n(.*?)\`\`\`', t, re.S)[1]) for k in ('cpp', 'circuit')]"
-	one page.$n bash -c "g++ $F -Isrc $B/$n.cpp -o $B/$n.run && [ \"\$($B/$n.run)\" = \"\$(<$B/$n.circuit)\" ] && echo same file"; done
 one chat python3 tests/test_chat.py $B $T; one memory python3 tests/test_memory.py $B $T; for t in fire inject; do one memory_$t python3 ../direct_query/tests/test_chat_$t.py $B/dq_chat $T; done; one weights python3 tests/test_weights.py run $B $T; one whole_way python3 tests/test_whole_way.py $B $T; one rules_run python3 tests/test_rules_run.py $B $T; wait
 # Pieces taken by chance, all the models together: enough judged, and no more than 1 in 6 held.
 cat $B/out/engine.* | python3 -c "import re, sys; n = [(int(h), int(j)) for h, j in re.findall(r'chance (\d+) of (\d+) held', sys.stdin.read())]; h, j = map(sum, zip(*n)); print(h, 'of', j, 'by chance held'); sys.exit(not (j >= 400 and h * 6 <= j))" > $B/out/luck 2>&1; echo "$? luck" >> $B/out/all

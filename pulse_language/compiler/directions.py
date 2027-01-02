@@ -1,6 +1,6 @@
-"""Where the concepts of a program come from: one direction for each layer, measured in the live-weights.
+"""Where the concepts of a program come from: one direction for each layer, measured in live-weights.
     NAME.npz   a traced region (field `dir`, [layers][hidden])
-    NAME.npy   a case of the Pulso, [layers][hidden]
+    NAME.npy   a case of live-weights, [layers][hidden]
 Directions of another model are refused by their size. Read here without numpy: the compiler needs nothing installed."""
 import ast
 import io
@@ -50,7 +50,7 @@ class Directions:
         return struct.unpack_from(f'<{hidden}f', self.read[name], layer * hidden * 4)
 
     def mix(self, concept, layer):
-        """the unit direction of a concept, {name: weight}; the same sum of the Linguagem tab"""
+        """the unit direction of a concept, {name: weight}"""
         total = [0.0] * self.shape[1]
         for name, weight in concept.items():
             d = self.get(name, layer)

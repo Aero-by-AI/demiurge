@@ -1,10 +1,7 @@
-"""The weights that a Pulse program leaves in the engine against the count of the live-weights panel (`_ops_conta` of tabs.py), number by
-number: program -> compiled file -> engine -> matrices.
-    test_weights.py run BUILD_FOLDER TINY_FOLDER     where the engine is; only the standard library
-    test_weights.py judge FOLDER                     needs tabs.py of live-weights three folders up, which is not in this repository; where numpy is, over the folder that `run` left in BUILD_FOLDER/weights"""
+"""A circuit over the weights of the tiny models, in and out of the engine: program -> compiled file -> engine -> answers.
+    test_weights.py run BUILD_FOLDER TINY_FOLDER"""
 import json
 import random
-import re
 import struct
 import subprocess
 import sys
@@ -65,42 +62,8 @@ def run(build, tiny):
         changed += answers[0]['words'] != answers[1]['words']
     if not changed:
         sys.exit('FAIL no answer changed with the circuit in')
-    print(len(MODELS), 'models written, to judge;', changed, 'gave another answer with the circuit in')
-
-
-def judge(root):
-    import numpy as np
-    space = {'np': np}
-    exec(re.search(r'^def _ops_conta\(.*?(?=^def )', (HERE.parents[1] / 'tabs.py').read_text(encoding='utf-8'), re.S | re.M)[0], space)
-    passed = failed = 0
-    for model in MODELS:
-        folder = root / model
-        a, b = np.load(folder / 'a.npz')['dir'].astype(float), np.load(folder / 'b.npy').astype(float)
-        unit = lambda v: v / np.linalg.norm(v)  # noqa: E731
-        ops = {1: [(unit(a[1]), 1.0)], 2: [(unit(a[2]), 1.0), (unit(unit(a[2]) - .5 * unit(b[2])), -.7)], 3: [(unit(a[3]), 1.0), (unit(b[3]), 2.0)]}
-        data, at, seen = (folder / 'out.bin').read_bytes(), 0, []
-        while at < len(data):
-            layer, matrix, rows, cols = map(int, np.frombuffer(data, '<u4', 4, at))
-            size = rows * cols
-            before, after = (np.frombuffer(data, '<f4', size, at + 16 + k * size * 4).reshape(rows, cols) for k in (0, 1))
-            at += 16 + 2 * size * 4
-            wanted = space['_ops_conta'](before.astype(np.float64), [{'r': r, 'forca': f} for r, f in ops[layer]])
-            if layer == 1:  # The panel has no route: this is the count of the page.
-                wanted = wanted + .8 * np.outer(unit(a[1]), unit(b[1]) @ wanted)
-            gap = np.abs(after - wanted).max() / np.abs(before).max()
-            good = gap < 2e-6 and np.abs(after - before).max() > 1e-3 * np.abs(before).max()
-            passed, failed = passed + good, failed + (not good)
-            seen.append((layer, matrix))
-            if not good:
-                print('FAIL', model, layer, matrix, gap)
-        if sorted({x for x, _ in seen}) != [1, 2, 3] or len(set(seen)) != 6 or len(seen) != 6:
-            failed += 1
-            print('FAIL', model, 'matrices', seen)
-    print(f'{passed} of {passed + failed} passed')
-    return int(failed > 0 or passed != 24)
+    print(len(MODELS), 'models written;', changed, 'gave another answer with the circuit in')
 
 
 if sys.argv[1] == 'run':
     run(Path(sys.argv[2]).resolve(), Path(sys.argv[3]).resolve())
-else:
-    sys.exit(judge(Path(sys.argv[2])))

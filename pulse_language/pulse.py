@@ -1,9 +1,9 @@
 """Pulse, from the command line.
 
     pulse.py assemble TRACE.jsonl [--rank direct|path] [--take 8] [--strength 0] [--draws 5]   trace -> program
-    pulse.py assemble CASE.json                                                                 case of the Pulso -> program
+    pulse.py assemble CASE.json                                                                 case of live-weights -> program
     pulse.py compile PROGRAM.pulse [--model MODEL.gguf] [--directions FOLDER]                   program -> .circuit file
---directions: where the measured regions (.npz) and the cases of the Pulso (.npy) are, if the program has a Concept.
+--directions: where the measured regions (.npz) and the cases of live-weights (.npy) are, if the program has a Concept.
 --model: whose words they are, if the program has questions, Between, Keep or a stop. The first file is enough; no weight is read.
 Both write to the screen, or to the file of -o."""
 import argparse
@@ -11,7 +11,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / 'compiler'))
-import from_pulso  # noqa: E402
+import from_case  # noqa: E402
 import from_trace  # noqa: E402
 import pulse_front  # noqa: E402
 import signals  # noqa: E402, F401  puts When, At(FirstWord), Along, Push, Skip and the stops in pulse_front
@@ -35,7 +35,7 @@ def main():
     path = Path(a.file)
     try:
         if a.what == 'assemble':
-            text = from_pulso.assemble(path) if path.suffix == '.json' else from_trace.assemble(from_trace.read_trace(path), path.stem, a.rank, a.take, a.strength, a.draws)
+            text = from_case.assemble(path) if path.suffix == '.json' else from_trace.assemble(from_trace.read_trace(path), path.stem, a.rank, a.take, a.strength, a.draws)
         else:
             words = Words(a.model) if a.model else None
             if a.directions and not words:
@@ -43,7 +43,7 @@ def main():
             directions = Directions(a.directions, words.layers, words.hidden) if a.directions else None
             context = dict(layers=words.layers, regions=directions.names if directions else None) if words else None
             plan = pulse_front.compile_program(path.read_text(encoding='utf-8'), context)
-            if 'circuitos' not in plan:
+            if 'circuits' not in plan:
                 sys.exit(f'{path.name}: no Circuit in this program; the weight part runs in the panel')
             if pulse_front.needs_words(plan) and not a.model:
                 sys.exit(f'{path.name}: this program has questions or words, say of which model with --model')

@@ -1,7 +1,7 @@
 """Runs every test program on the tiny models and prints the final table.
 
 usage: run_tests.py BUILD_DIR [--fast]     (exit 1 on any difference)
-Works on Windows and Linux; tests/run_all.cmd and tools/build_linux.sh build first.
+tools/build_linux.sh builds first.
 """
 import json
 import os

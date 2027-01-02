@@ -1,7 +1,7 @@
 """The answer trace on the tiny models, then on programs with planted errors.
 
 usage: test_trace.py BUILD_DIR TINY_DIR [--planted NAME...]
-Limits: PLANO.md, written before the first run. Exit 1 when a check fails or a
+Exit 1 when a check fails or a
 planted error goes unseen.
 """
 import json

@@ -40,8 +40,8 @@ token	src/SignalsDemiurge.h	(uint32_t)token >= c.vocab)\n\t\t\t\t{	false)\n\t\t\
 py_turn	compiler/signals.py	above == (line.gain > 0)	above
 py_move	compiler/signals.py	(number - line.base) / line.gain	(number + line.base) / line.gain
 py_minus	compiler/signals.py	Line(a - b.base, -b.gain, b.signal)	Line(a - b.base, b.gain, b.signal)
-py_sinal	compiler/signals.py	Line(-a.base, -a.gain, a.signal)	Line(-a.base, a.gain, a.signal)
-py_end	compiler/signals.py	or no.cond is None and not got.keys() & {'Last', 'Fade'}	or no.cond is None
+py_minus_sign	compiler/signals.py	Line(-a.base, -a.gain, a.signal)	Line(-a.base, a.gain, a.signal)
+py_end	compiler/signals.py	or node.cond is None and not got.keys() & {'Last', 'Fade'}	or node.cond is None
 py_never	compiler/signals.py	if low >= 1 or high <= -1 or low >= high:	if low >= 1 or high <= -1:
 py_proof	compiler/signals.py	            if any(p in rule['scales'] for p in pieces):	            if False:
 py_index	compiler/signals.py	signals[s] = len(signals)	signals[s] = 0

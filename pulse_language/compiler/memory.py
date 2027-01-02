@@ -1,4 +1,4 @@
-"""The circuit of a memory: what the conversation leaves in the weights, fired once when she wakes. Over signals.py.
+"""The circuit of a memory: what the conversation leaves in the weights, fired once when the model wakes. Over signals.py.
 
     Circuit Talk
     {
@@ -17,88 +17,88 @@ MIN_SLOTS, MAX_SLOTS, SLOTS = 4, 256, 32
 WAKE = 'wake_up'
 OWN = ('Fire', 'Print')
 
-base.TIPOS += ('Memory',)
-base.RESERVADAS |= {'Memory', 'WakeUp'}
-base.EMBUTIDAS.update({
+base.TYPES += ('Memory',)
+base.RESERVED |= {'Memory', 'WakeUp'}
+base.BUILT_IN.update({
     'Remember': ('Memory', [('int', 'slots')], 0),
     'Fire': ('void', [('Memory', 'memory')], 1),
 })
 pulse.CIRCUIT_WORDS += ('Fire',)
 
 
-@pulse._extend('_dica_troca')
+@pulse._extend('_type_hint')
 def _swap_hint(old, found, wanted):
     return 'write Remember(32)' if wanted == 'Memory' else old(found, wanted)
 
 
-@pulse._extend('_escreve')
+@pulse._extend('_write')
 def _write_value(old, v, t):
     return f'Remember({v})' if t == 'Memory' else old(v, t)
 
 
-class Reader(base._Leitor):
-    def comando(self):
-        p = self.atual
-        if not (self.ve('At') and self.olha().valor == '(' and self.olha(2).valor == 'WakeUp'):
-            return super().comando()
-        self.anda(), self.anda(), self.anda()
-        if self.ve(','):
-            self.falha('At(WakeUp) takes no time', 'the circuit fires once and goes out')
-        self.espera(')')
-        return Node('quando', p, momento=WAKE, corpo=self.corpo())
+class Reader(base._Reader):
+    def read_statement(self):
+        p = self.current
+        if not (self.sees('At') and self.peek().value == '(' and self.peek(2).value == 'WakeUp'):
+            return super().read_statement()
+        self.advance(), self.advance(), self.advance()
+        if self.sees(','):
+            self.fail('At(WakeUp) takes no time', 'the circuit fires once and goes out')
+        self.expect(')')
+        return Node('moment', p, moment=WAKE, body=self.read_body())
 
 
-class Runner(base._Execucao):
-    def __init__(self, prog, contexto):
-        super().__init__(prog, contexto)
+class Runner(base._Runner):
+    def __init__(self, program, context):
+        super().__init__(program, context)
         self.fired = None
 
-    def roda(self):
-        plan = super().roda()
-        circuits = plan.get('circuitos', ())
+    def run(self):
+        plan = super().run()
+        circuits = plan.get('circuits', ())
         for c in circuits:
             if c.get('memory') and len(circuits) > 1:
                 raise pulse.SourceError(c['line'], 1, f"'{c['name']}' is a memory and has to be the only circuit of its program", 'the others go in and out by themselves, from another file')
         return plan
 
-    def run_circuit(self, no):
+    def run_circuit(self, node):
         self.fired = None
         try:
-            super().run_circuit(no)
+            super().run_circuit(node)
         except pulse.SourceError as e:
-            if not self.fired or 'changes nothing' not in e.msg:
+            if not self.fired or 'changes nothing' not in e.message:
                 raise
             c, self.circuit = self.circuit, None
             if not (c['proofs'] or c['keep'] or c['between']):
-                self.plano['circuitos'].append({'name': no.nome, 'line': no.linha, 'between': None, 'layers': [], 'always': [], 'keep': [], 'proofs': [], 'rules': [], 'memory': self.fired[0]})
+                self.plan['circuits'].append({'name': node.name, 'line': node.line, 'between': None, 'layers': [], 'always': [], 'keep': [], 'proofs': [], 'rules': [], 'memory': self.fired[0]})
                 return
         if self.fired:
-            self.falha(self.fired[1], 'a circuit that fires a memory has nothing else', 'the memory goes out after it fires; write the rest in another program')
+            self.fail(self.fired[1], 'a circuit that fires a memory has nothing else', 'the memory goes out after it fires; write the rest in another program')
 
-    def v_chamada(self, no):
-        if self.moment == WAKE and no.nome in base.EMBUTIDAS and base.EMBUTIDAS[no.nome][0] == 'void' and no.nome not in OWN:
-            self.falha(no, f'{no.nome} cannot be inside At(WakeUp)', 'only Fire: the circuit goes out before the first answer')
-        return super().v_chamada(no)
+    def v_call(self, node):
+        if self.moment == WAKE and node.name in base.BUILT_IN and base.BUILT_IN[node.name][0] == 'void' and node.name not in OWN:
+            self.fail(node, f'{node.name} cannot be inside At(WakeUp)', 'only Fire: the circuit goes out before the first answer')
+        return super().v_call(node)
 
-    def f_Remember(self, no, slots=SLOTS):
+    def f_Remember(self, node, slots=SLOTS):
         if not MIN_SLOTS <= slots <= MAX_SLOTS:
-            self.falha(no, f'Remember takes from {MIN_SLOTS} to {MAX_SLOTS} places, not {slots}', 'they are what is left in the context after it fires')
+            self.fail(node, f'Remember takes from {MIN_SLOTS} to {MAX_SLOTS} places, not {slots}', 'they are what is left in the context after it fires')
         return slots
 
-    def f_Fire(self, no, memory):
+    def f_Fire(self, node, memory):
         if self.moment != WAKE:
-            self.falha(no, 'Fire only works inside At(WakeUp)', 'write At(WakeUp) { Fire(...); }')
+            self.fail(node, 'Fire only works inside At(WakeUp)', 'write At(WakeUp) { Fire(...); }')
         if self.fired:
-            self.falha(no, f'this circuit already fires a memory on line {self.fired[1].linha}')
-        self.fired = memory, no
+            self.fail(node, f'this circuit already fires a memory on line {self.fired[1].line}')
+        self.fired = memory, node
 
 
-base._Leitor, base._Execucao = Reader, Runner
+base._Reader, base._Runner = Reader, Runner
 
 
 @signals._over('write_circuits')
 def write_circuits(old, plan, words=None, directions=None):
-    first = plan['circuitos'][0] if plan['circuitos'] else {}
-    if first.get('memory'):                                             # it is alone, see roda
+    first = plan['circuits'][0] if plan['circuits'] else {}
+    if first.get('memory'):                                             # it is alone, see run
         return f"pulse 1\ncircuit {first['name']}\nremember {first['memory']}\nend\n"
     return old(plan, words, directions)

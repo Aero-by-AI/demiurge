@@ -39,9 +39,6 @@ You can go in by hand too. Switch a piece off in the middle of a conversation, c
 
 Underneath is an inference engine in C++, written from zero for the Qwen4 35B, whose sums give **the same bits** as gufo's CPU reference code on the same file, when both are compiled in the same way ([what was compared](#at-a-glance)). It needs no graphics card, no llama.cpp and no gufo; if there is a card, it [uses it too](#with-a-graphics-card). And since it reads the model straight from the SSD, the computer you already have may be enough: it has run with 1 GB of memory.
 
-> Qwen4 engine by Peasant Smith / Project Maya - https://github.com/mw00/project-maya
-> (for the parts in `direct_query/src/maya` and what `direct_query/ORIGEM-MAYA.md` lists)
-
 [Connect your agent](#connect-your-agent) · [At a glance](#at-a-glance) · [Update by update](#update-by-update) · [Circuits](#circuits-memory-in-the-weights) · [What it is for](#what-it-is-for) · [Beside gufo and llama.cpp](#beside-gufo-and-llamacpp) · [Four agents at once](#four-agents-at-once-with-gufo-inside) · [Against llama.cpp](#against-llamacpp) · [How to use](#how-to-use) · [What it does](#what-it-does) · [Numbers](#numbers) · [How it works](#how-it-works) · [The chat commands](#the-chat-commands) · [The tools](#the-tools) · [Where it stands](#where-it-stands) · [What was tried and did not pass](#what-was-tried-and-did-not-pass) · [Folders](#folders)
 
 ## Connect your agent
@@ -328,7 +325,7 @@ Open the page and give the path of the `.gguf`: it is asked the first time. Then
 - **Talk.** The panel picks the fastest engine your processor runs, applies the chat template, and reads only what is new in each message.
 - **Plain calculations** are answered by the panel, exactly and without the model ("What is 15% of 250?"). In doubt, the model answers. `CALCULATOR=0` turns it off; `CALCULATOR=2` also hands the model the calculations inside a longer message.
 - **It learns from use.** What was read is kept in `demiurge_kit/learned`, and a conversation opened again goes on without being read again. Type `/learned` to see what is kept and `/learned forget` to erase it. **These files hold the words of your conversations.** `LEARN_DIR=` (empty) turns it off.
-- **Circuits.** A `.circuit` file (compiled by [Pulse Core](https://github.com/Aero-by-AI/pulse-core)) in `demiurge_kit/circuits` goes into the weights and comes out between two answers. `circuits/fome.circuit` is an example. A circuit or a memory says which model it was made for, and another model refuses it. One made before this, or just compiled, says nothing and is refused too: if it is of the model that is open, `/stamp NAME` writes that in it.
+- **Circuits.** A `.circuit` file (compiled by [Pulse Core](https://github.com/Aero-by-AI/pulse-core)) in `demiurge_kit/circuits` goes into the weights and comes out between two answers. `circuits/example.circuit` is an example. A circuit or a memory says which model it was made for, and another model refuses it. One made before this, or just compiled, says nothing and is refused too: if it is of the model that is open, `/stamp NAME` writes that in it.
 - **Memory.** Sleep turns the conversation held into a memory file in `demiurge_kit/memory`; wake fires it once on an empty engine, and it leaves. With one memory in, the buttons of the others say **Add**: a second one comes in and the conversation goes on (`/add NAME`). **No memory** takes them all out and starts again.
 - **Stop** cuts the answer after the word being made.
 
@@ -401,9 +398,9 @@ They run on models of a few megabytes with drawn weights, so they need neither t
 bash run_tests.sh
 ```
 
-In our last run 152 of 154 passed. The two that fail, `chat_inject` and `whole_way`, fail in the same way in the version before this one: with numpy 1.26 the drawn models come out different from the ones those two tests were written on.
+In our last run 150 of 152 passed. The two that fail, `chat_inject` and `whole_way`, fail in the same way in the version before this one: with numpy 1.26 the drawn models come out different from the ones those two tests were written on.
 
-By hand: `python3 direct_query/tools/make_tiny.py FOLDER` makes the models, and the first lines of each test say what to give it. Four programs are left out because they need more than this repository has: `test_bind`, `test_ops`, `test_step` and `dq_inspect` compare with gufo, so they want the sources of [gufo](https://github.com/gufo-org/gufo) 0.42 in `direct_query/gufo_ref` (then `direct_query/tools/build_linux.sh`). `test_device` and `test_fast_device` want an AMD card and ROCm.
+By hand: `python3 direct_query/tools/make_tiny.py FOLDER` makes the models, and the first lines of each test say what to give it. Four programs are left out because they need more than this repository has: `test_bind`, `test_ops`, `test_step` and `dq_inspect` compare with gufo, so they want the sources of [gufo](https://github.com/gufo-org/gufo) 0.42 in `direct_query/gufo_ref` (then `direct_query/tools/build_linux.sh`).
 
 `CARD=1 bash run_tests.sh` also runs what needs the card of the machine, and `KFILES=FOLDER` the products in 4, 5 and 6 bits (`direct_query/tests/make_k.py` makes the folder, with the library of ggml).
 
@@ -426,7 +423,6 @@ By hand: `python3 direct_query/tools/make_tiny.py FOLDER` makes the models, and 
 | **Memory in the weights** | What a conversation changes in the answers becomes a small change of the weights; the engine starts empty and answers as if it still held it. Or a circuit that fires once and leaves. | `Inject.h`, `FireOnce.h`, `Route.h`, `PulseMemory.h` |
 | **AMD and Intel** | AVX-512, AVX2 with AVX-VNNI and plain AVX2 from the same code. | `direct_query_fast/Wide.h`, `demiurge_kit/build.sh` |
 | **Graphics card** | Output matrix, large linear matrices and, if you choose, the experts on the card, with the bits of the processor. NVIDIA by the driver alone, AMD by a small HIP module. | `Card*.h`, `CardHip.hip`, `ResidentExperts.h` |
-| **Whole layers on the card** | The first attempt, kept for study. Works; not fast enough. | `Device*.h`, `Fast*.h`, `src/maya` |
 | **Where the experts live** | Times the disk and the card when it opens and chooses memory, card or SSD. | `ExpertPlan.h`, `CardStore.h` |
 | **Memory that gives way** | The cache of experts grows and shrinks with the free memory of the machine. | `ResourceManager.h` |
 | **Learns from use** | The exact state at the end of each answer and at repeated beginnings, kept between two openings. The words are the same with it or without. | `Learned.h` |
@@ -581,10 +577,10 @@ Not in this repository: the model, the personal memory and conversations of the 
 
 ## License
 
-[MIT](LICENSE). The parts in `direct_query/src/maya` come from Project Maya and keep their own license, `direct_query/src/maya/LICENSE`. `direct_query_fast/tests/Gufo.h` has pieces of gufo, under its own MIT License.
+[MIT](LICENSE). `direct_query_fast/tests/Gufo.h` has pieces of gufo, under its own MIT License.
 
 ## Credits
 
 Made by **Josué Iñaki Pico (Aero-by-AI)**. See `NOTICE`.
 
-The base of the first path on the card (`Fast*.h`, whole layers) is the engine of Project Maya (Peasant Smith), under its own license in `direct_query/src/maya/LICENSE`; what came from it, file by file, is in `direct_query/ORIGEM-MAYA.md`.
+The first attempt on the graphics card started from the engine of [Project Maya](https://github.com/mw00/project-maya), by Peasant Smith. It is no longer part of this repository.

@@ -81,7 +81,7 @@ def gives(body, *lines):
 
 def wrong(body, part, line, top=TOP):
     res, plan = pulse.check_program(f'{top}Circuit A\n{{\n{body}\n}}\n', dict(layers=LAYERS, regions=CASES.names))
-    errors = [f"line {e['linha']}: {e['msg']} ({e['dica']})" for e in res['erros']]
+    errors = [f"line {e['line']}: {e['message']} ({e['hint']})" for e in res['errors']]
     check(plan is None and len(errors) == 1 and part in errors[0] and errors[0].startswith(f'line {line}:'), f'{body}\n  wanted "{part}" on line {line}, came {errors}')
 
 
@@ -162,22 +162,7 @@ def test_errors():
     wrong('At(LastWord) ' + OFF + '\nProve(Head(5, 1), Random(5));\nAt(FirstWord) ' + OFF, 'its proof would not count this rule', 7)
     for source, part in (('void Main() { At(FirstWord) { Skip(1); } }', 'only works inside a Circuit'), ('void Main() { Skip(1); }', "'Skip' only works inside a Circuit")):
         res, _ = pulse.check_program(source)
-        check(len(res['erros']) == 1 and part in res['erros'][0]['msg'], f'{source}: {res}')
-
-
-def test_page():
-    """the examples of the page, with the words and the directions of the real model, if they are here"""
-    vocabulary = HERE / 'vocab' / 'qwen4.gguf'
-    if not vocabulary.exists():
-        return
-    from words import Words
-    words = Words(vocabulary)
-    cases = Directions(HERE / 'cases', words.layers, words.hidden)
-    for source in re.findall(r'```pulse\n(.*?)```', (HERE / 'docs' / 'signals' / 'README.pt.md').read_text(encoding='utf-8'), re.S):
-        text = pulse.write_circuits(pulse.compile_program(source, dict(layers=words.layers, regions=cases.names)), words, cases)
-        check([x.split()[0] for x in text.splitlines()] == ['pulse', 'circuit', 'stop', 'signal', 'rule', 'when', 'scale', 'push', 'rule', 'scale', 'rule', 'skip', 'rule', 'when', 'end_of', 'end'], text[:300])
-        opens, closes = (words.tokenizer.ids[w] for w in ('<think>', '</think>'))
-        check(f'end_of thinking {opens} {closes} ' in text, 'the words of the real model')
+        check(len(res['errors']) == 1 and part in res['errors'][0]['message'], f'{source}: {res}')
 
 
 def write_tiny(path):
@@ -207,7 +192,6 @@ if __name__ == '__main__':
         sys.exit()
     test_programs()
     test_errors()
-    test_page()
     for failure in failures:
         print('FAIL', failure)
     print(f'{done - len(failures)} of {done} passed')

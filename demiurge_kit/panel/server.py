@@ -1,5 +1,4 @@
-"""The panel of the Demiurge: opens the engine, puts circuits in and out of the weights, and keeps the memories. server.py [PORT]
-Made from the chat of memories (context_inject/panel) and the circuits of the chat of Pulse (pulse_language/chat)."""
+"""The panel of the Demiurge: opens the engine, puts circuits in and out of the weights, and keeps the memories. server.py [PORT]"""
 import atexit, json, os, pathlib, re, signal, sys, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import engine

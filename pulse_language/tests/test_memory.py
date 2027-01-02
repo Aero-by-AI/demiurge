@@ -30,8 +30,8 @@ def program(body, more=''):
 
 
 def wrong(source, part):
-    errors = pulse.check_program(source)[0]['erros']
-    check(len(errors) == 1 and part in errors[0]['msg'], f'wanted "{part}", came {errors}')
+    errors = pulse.check_program(source)[0]['errors']
+    check(len(errors) == 1 and part in errors[0]['message'], f'wanted "{part}", came {errors}')
 
 
 FIRE = 'At(WakeUp) { Fire(talk); }'

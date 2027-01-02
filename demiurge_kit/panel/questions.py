@@ -1,6 +1,6 @@
 """What the model asks itself about a talk before it sleeps, and the probes made of it. The questions of the grade never enter."""
-import json, re
-import make_probes as M, talks
+import re
+import make_probes as M
 
 REQUEST = """Below are notes that you will keep in your memory. Later they will be erased, and somebody will ask questions. Write questions to train this memory.
 
